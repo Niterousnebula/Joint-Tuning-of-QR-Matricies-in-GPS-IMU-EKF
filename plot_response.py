@@ -29,9 +29,9 @@ import pandas as pd
 
 from ekf import THETA_NAMES
 
-OPTIMIZERS = ["GA", "PSO", "DE", "GWO"]
+OPTIMIZERS = ["GA", "PSO", "DE", "GWO", "BO"]
 GROUPS = ["baseline", *OPTIMIZERS]
-COLORS = {"baseline": "#555555", "GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728"}
+COLORS = {"baseline": "#555555", "GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728", "BO": "#9467bd"}
 
 # Table columns in the fixed order: objective, accuracy, consistency, convergence, compute
 TABLE = [("fitness", "Optimizer score"),

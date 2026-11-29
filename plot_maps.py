@@ -28,9 +28,9 @@ import pandas as pd
 import ekf
 from data_pipeline.geo import enu_to_latlon
 
-OPTIMIZERS = ["GA", "PSO", "DE", "GWO"]
+OPTIMIZERS = ["GA", "PSO", "DE", "GWO", "BO"]
 COLORS = {"truth": "#111111", "gps": "#7f7f7f", "baseline": "#555555",
-          "GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728"}
+          "GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728", "BO": "#9467bd"}
 SECTION_COLORS = ["#e6ab02", "#e7298a", "#7570b3"]        # degraded GPS sections, in order
 TILE_CACHE = Path(".tile_cache")
 

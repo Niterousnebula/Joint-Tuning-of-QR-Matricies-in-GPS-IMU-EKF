@@ -16,13 +16,13 @@ NIS / dof)|) (ekf.tuning.objective_value). GPS plausibility rule (PLAUSIBILITY):
 platform could not have reached (ekf.filter.OPTIONS).
 Preparing the datasets processes raw_data/ if needed and writes the degraded copies
 (make_noisy_gps.py); both are skipped when the files exist. Optimizers, one after another so the GPU
-serves one at a time: GA, PSO, DE, GWO, each with its own config (population 100, 1,000
+serves one at a time: GA, PSO, DE, GWO and BO, each with its own config (population 100, 1,000
 evaluations per seed, seeds 1-5, BACKEND = "gpu"). Per dataset:
 
     1. validation   the first candidates GA scores for seed 1 are scored again by the filterpy
                     reference on the CPU; the run stops if any difference (score, RMSE, NIS) exceeds the tolerance
     2. baseline     THETA0 through the same fitness
-    3. GA, PSO, DE, GWO: every seed, then the accounting check (n_evals = n_objective_evals =
+    3. GA, PSO, DE, GWO, BO: every seed, then the accounting check (n_evals = n_objective_evals =
                     convergence rows = MAX_EVALS) and the mean NIS of every incumbent on the
                     GPU (ekf.response), kept as data
     4. the dataset's table and convergence figure
@@ -67,8 +67,8 @@ NIS_WEIGHT = {"outages": 1.0}
 # GPS plausibility rule per scenario (ekf.filter.OPTIONS["plausibility"]: discard a fix the platform could
 # not have reached since the last accepted one).
 PLAUSIBILITY = {"outages": True}
-OPTIMIZERS = ["GA", "PSO", "DE", "GWO"]
-LIVE_LOGS = {"PSO": "pso_log.csv", "DE": "de_log.csv", "GWO": "gwo_log.csv"}   # GA keeps no live log
+OPTIMIZERS = ["GA", "PSO", "DE", "GWO", "BO"]
+LIVE_LOGS = {"PSO": "pso_log.csv", "DE": "de_log.csv", "GWO": "gwo_log.csv", "BO": "bo_log.csv"}   # GA keeps no live log
 SMOKE = {"population_size": 4, "max_evals": 8, "seeds": (1,), "validate": 4}
 STEP_SECONDS = 1.75e-6     # GPU s per candidate per EKF step at population 200 (RTX 4060, ETH: 0.071 s / 40,576 steps)
 
