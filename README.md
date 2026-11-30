@@ -3,12 +3,13 @@
 BTP I (MEMEC702), Netaji Subhas University of Technology, Mechanical Engineering.
 Team: Anish Verma, Raghav Anthwal, Adrishikhar Deka, Sanvi Shokeen. Supervisor: Dr Vijayant Agarwal.
 
-We tune the process noise **Q** and the measurement noise **R** together, offline, for one fixed 16-state GPS–IMU Extended Kalman Filter. Q and R are set once at the start of a run and stay constant. Four optimizers are benchmarked under identical conditions against the hand-set starting values (`THETA0`):
+We tune the process noise **Q** and the measurement noise **R** together, offline, for one fixed 16-state GPS–IMU Extended Kalman Filter. Q and R are set once at the start of a run and stay constant. Five optimizers are benchmarked under identical conditions against the hand-set starting values (`THETA0`):
 
 - Genetic Algorithm (GA)
 - Particle Swarm Optimization (PSO)
 - Differential Evolution (DE)
 - Grey Wolf Optimizer (GWO)
+- Bayesian Optimization (BO), with the math in [`BAYESIAN_OPTIMIZATION.md`](BAYESIAN_OPTIMIZATION.md)
 
 **Methodology.** Q/R optimization is performed offline using the complete recorded flight. The primary optimization objective is whole-flight horizontal position RMSE.
 
@@ -29,7 +30,7 @@ Shared code (filter, fitness, pipeline) changes on `main`. An optimizer is edite
 
 ## Running everything
 
-One command prepares the datasets, runs GA, PSO, DE and GWO on each of them, one optimizer at a time on the GPU, and builds every table and graph:
+One command prepares the datasets, runs GA, PSO, DE, GWO and BO on each of them, one optimizer at a time on the GPU, and builds every table and graph:
 
 ```bash
 python main.py                      # scenario "outages" (the default)
@@ -56,7 +57,7 @@ It first prepares the datasets: a source missing from `processed_data/` is proce
 1. centres `THETA0` and the bounds on that dataset (`ekf.load_data`, see below);
 2. checks the GPU objective: the first 24 candidates GA scores for seed 1 are scored again by the filterpy reference on the CPU; the run stops if any difference in the optimizer score, RMSE or NIS exceeds `TOL_RMSE = 1e-6` (absolute up to 1, relative above). A candidate whose filter is numerically chaotic (mean NIS above 1,000) is reported but not held to the tolerance: on `street00_gps64m_s0` one such candidate (mean NIS about 75,000, vertical error about 50 km) moves between 82 and 123 m on the CPU alone when its parameters change by 10⁻¹², so rounding decides its result on any backend;
 3. scores the baseline `THETA0`;
-4. runs GA, PSO, DE and GWO, five seeds each, then checks that every seed used exactly 1,000 evaluations (`n_evals`, `n_objective_evals` and the convergence-curve rows), and scores the mean NIS of every incumbent (each best-so-far θ) of every seed on the GPU (`ekf/response.py`), kept as data in `incumbents_seed<s>.csv`;
+4. runs GA, PSO, DE, GWO and BO, five seeds each, then checks that every seed used exactly 1,000 evaluations (`n_evals`, `n_objective_evals` and the convergence-curve rows), and scores the mean NIS of every incumbent (each best-so-far θ) of every seed on the GPU (`ekf/response.py`), kept as data in `incumbents_seed<s>.csv`;
 5. writes the dataset's table and convergence figure.
 
 Then it writes `results/<scenario>/summary/`: one table over all datasets, the best values, a convergence figure and an accuracy-vs-convergence figure, one panel per dataset; the maps (`plot_maps.py`); and, for `outages`, the per-section metrics and figure (`plot_sections.py`).
@@ -115,15 +116,15 @@ so a filter whose mean NIS equals the number of GPS channels used (dof: 6 on ETH
 
 ## Optimizers
 
-All four use the same budget, the same decision vector and bounds, the same fitness and the GPU backend. Settings are in each `<NAME>_config.py`.
+All five use the same budget, the same decision vector and bounds, the same fitness and the GPU backend. Settings are in each `<NAME>_config.py`.
 
-| | GA | PSO | DE | GWO |
-|---|---|---|---|---|
-| Population × generations | 100 × 10 | 100 × 10 | 100 × (1 + 9) | 100 × 10 |
-| Evaluations per seed | 1,000 | 1,000 | 1,000 | 1,000 |
-| Seeds | 1–5 | 1–5 | 1–5 | 1–5 |
-| Operators | tournament 3, 2 elites, BLX-0.5 crossover (0.9), Gaussian mutation (0.2, σ = 10 % of range) | global best, inertia 0.9 → 0.4, c1 = c2 = 1.49445, velocity clamp 20 %, absorbing walls | DE/rand/1/bin, F = 0.7, CR = 0.9, greedy selection | α/β/δ leaders, a from 2 to 0 |
-| Starting population | uniform in bounds, `THETA0` as one individual | uniform in bounds | uniform in bounds, `THETA0` as one individual | uniform in bounds, `THETA0` as one wolf |
+| | GA | PSO | DE | GWO | BO |
+|---|---|---|---|---|---|
+| Population × generations | 100 × 10 | 100 × 10 | 100 × (1 + 9) | 100 × 10 | initial design 100 + 9 batches of 100 |
+| Evaluations per seed | 1,000 | 1,000 | 1,000 | 1,000 | 1,000 |
+| Seeds | 1–5 | 1–5 | 1–5 | 1–5 | 1–5 |
+| Operators | tournament 3, 2 elites, BLX-0.5 crossover (0.9), Gaussian mutation (0.2, σ = 10 % of range) | global best, inertia 0.9 → 0.4, c1 = c2 = 1.49445, velocity clamp 20 %, absorbing walls | DE/rand/1/bin, F = 0.7, CR = 0.9, greedy selection | α/β/δ leaders, a from 2 to 0 | Gaussian process (Matérn-5/2, one length scale per parameter) on log score; log expected improvement; batch by Kriging believer over 5,120 candidates |
+| Starting population | uniform in bounds, `THETA0` as one individual | uniform in bounds | uniform in bounds, `THETA0` as one individual | uniform in bounds, `THETA0` as one wolf | Latin hypercube, `THETA0` as one point |
 
 HISA, on the `hisa` branch, searches a different decision vector (initial biases and R) at its own budget, so it is not part of `main.py`.
 
@@ -140,7 +141,7 @@ HISA, on the `hisa` branch, searches a different decision vector (initial biases
 | `ekf/tuning.py` | Decision vector, bounds, `theta_to_QR`, the canonical `fitness`, `FitnessTracker`, `robustness` and the result helpers |
 | `ekf/gpu.py` | The same EKF batched over candidates on the GPU (PyTorch, float64), used by `FitnessTracker(backend="gpu")`, and `compare_with_cpu` |
 | `ekf/response.py` | Mean NIS of every incumbent of a run (on the GPU), and the accuracy-NIS-compute path of a seed |
-| `GA.py`, `PSO.py`, `DE.py`, `GWO.py` | The optimizers; settings in `<NAME>_config.py` |
+| `GA.py`, `PSO.py`, `DE.py`, `GWO.py`, `BO.py` | The optimizers; settings in `<NAME>_config.py` |
 | `main.py` | Prepares the datasets, runs every optimizer on each and builds all outputs |
 | `reset.py` | Removes one scenario's generated data (`results/<scenario>/` and its degraded datasets) so its next run starts from scratch; `--all` removes everything generated |
 | `make_noisy_gps.py` | Writes a derived dataset with white (and optionally Gauss-Markov) noise on its GPS, or (`--sections`) raw GPS with the three degraded sections |
@@ -205,14 +206,14 @@ costs = cost_fn.evaluate_many(population)         # 200 candidates -> one batche
 - the optimizer score, which weighs RMSE_h by NIS consistency ([below](#the-optimizer-score));
 - the GPS plausibility rule on ([GPS plausibility rule](#gps-plausibility-rule)).
 
-Total 9.75 h: ETH 0.65 h, `playground00` 4.40 h, `street00` 4.64 h. The GPU-vs-filterpy check of the optimizer score passed on all three datasets (largest scaled difference 7.1 × 10⁻⁹, no chaotic candidates), and every seed used exactly 1,000 evaluations. All numbers are re-scored by the filterpy reference. Full tables:
+Total 9.75 h: ETH 0.65 h, `playground00` 4.40 h, `street00` 4.64 h. BO was added on 29–30 November 2026 with `python main.py --optimizers BO` on an RTX 3050 Laptop GPU (3.85 h), under the same `check_configs` rules; see [`BAYESIAN_OPTIMIZATION.md`](BAYESIAN_OPTIMIZATION.md) §14. The GPU-vs-filterpy check of the optimizer score passed on all three datasets (largest scaled difference 7.1 × 10⁻⁹, no chaotic candidates), and every seed used exactly 1,000 evaluations. All numbers are re-scored by the filterpy reference. Full tables:
 - [`results/outages/summary/results_table.md`](results/outages/summary/results_table.md)
 - [`best_values.md`](results/outages/summary/best_values.md)
 - [`sections.md`](results/outages/summary/sections.md)
 
 ### The optimizer score
 
-The four optimizers each minimise one number, so the two measures, accuracy (RMSE_h) and consistency (NIS), are combined into one **optimizer score**:
+The five optimizers each minimise one number, so the two measures, accuracy (RMSE_h) and consistency (NIS), are combined into one **optimizer score**:
 
 $$\text{optimizer score} = \text{RMSE}_h \times \left(1 + \left|\log_{10}\frac{\text{mean NIS}}{\text{dof}}\right|\right)$$
 
@@ -256,17 +257,22 @@ Mean ± std over 5 seeds, over the whole drive with the sections included. Raw G
 | | GA | 29.38 ± 6.50 | 25.44 ± 6.94 | 9.45 | 491 ± 366 | 1.8 min |
 | | PSO | 28.86 ± 7.84 | 24.00 ± 6.62 | 8.00 | 294 ± 225 | 1.8 min |
 | | DE | 45.83 ± 15.01 | 39.90 ± 15.67 | 7.10 | 444 ± 358 | 1.8 min |
-| | **GWO** | **28.62 ± 12.11** | 26.06 ± 7.68 | 5.24 | 429 ± 296 | 1.8 min |
+| | GWO | 28.62 ± 12.11 | 26.06 ± 7.68 | 5.24 | 429 ± 296 | 1.8 min |
+| | **BO** | **27.01 ± 2.79** | **22.75 ± 2.55** | 5.24 | 283 ± 153 | 3.0 min † |
 | `playground00` (3.09 m) | Baseline (`THETA0`) | 11.60 | 6.582 | 17.37 (3) | – | – |
 | | GA | 1.853 ± 0.011 | 1.836 ± 0.029 | 3.05 | 366 ± 159 | 12.2 min |
 | | PSO | 1.848 ± 0.024 | 1.844 ± 0.024 | 2.99 | 156 ± 92 | 12.2 min |
 | | DE | 1.922 ± 0.022 | 1.847 ± 0.037 | 3.17 | 425 ± 208 | 12.2 min |
-| | **GWO** | **1.845 ± 0.025** | **1.834 ± 0.028** | 2.98 | 365 ± 48 | 12.2 min |
+| | GWO | 1.845 ± 0.025 | 1.834 ± 0.028 | 2.98 | 365 ± 48 | 12.2 min |
+| | **BO** | **1.814 ± 0.028** | **1.812 ± 0.029** | 3.00 | 163 ± 68 | 13.4 min † |
 | `street00` (3.20 m) | Baseline (`THETA0`) | 6.475 | 3.940 | 13.20 (3) | – | – |
 | | GA | 2.265 ± 0.098 | 2.222 ± 0.109 | 2.95 | 593 ± 221 | 12.9 min |
 | | PSO | 2.063 ± 0.055 | 2.059 ± 0.056 | 3.01 | 183 ± 230 | 12.9 min |
 | | DE | 2.347 ± 0.152 | 2.287 ± 0.144 | 3.11 | 609 ± 231 | 12.9 min |
 | | **GWO** | **2.041 ± 0.112** | **2.037 ± 0.110** | 3.00 | 673 ± 198 | 12.9 min |
+| | BO | 2.073 ± 0.040 | 2.066 ± 0.040 | 3.00 | 573 ± 155 | 14.0 min † |
+
+† BO ran on a slower GPU (RTX 3050 against RTX 4060) and the machine was not idle for the whole run, so its measured times (4.9, 17.5 and 20.5 min per seed) cannot be compared with the others'. The GPU pass for a batch of 100 costs the same whichever optimizer picks the candidates, so the time shown is the others' time plus BO's own surrogate time (59–85 s per seed). See [`BAYESIAN_OPTIMIZATION.md`](BAYESIAN_OPTIMIZATION.md) §14.
 
 ### In the sections
 
@@ -276,10 +282,13 @@ The best seed of each optimizer against the baseline (`plot_sections.py`, all nu
 |---|---|---:|---:|---:|---:|---:|
 | ETH | Baseline | 3.11 | 4.06 | 3,489 | 7,403 | 3.91 |
 | | GA / PSO / DE / GWO | 3.06–3.11 | 3.89–5.41 | 92–114 | 50–292 | 3.82–3.93 |
+| | BO | 3.36 | 3.46 | 116 | 299 | 4.08 |
 | `playground00` | Baseline | 2.81 | 9.97 | 28.75 | 71.43 | 1.12 |
 | | GA / PSO / DE / GWO | 1.85–1.96 | 5.74–6.36 | 0.99–1.75 | 0.88–3.80 | 1.16–1.29 |
+| | BO | 1.86 | 5.85 | 1.02 | 0.77 | 1.25 |
 | `street00` | Baseline | 2.81 | 9.13 | 14.71 | 34.74 | 1.12 |
 | | GA / PSO / DE / GWO | 2.12–2.18 | 6.56–7.30 | 1.64–3.54 | 3.52–11.59 | 1.19–1.28 |
+| | BO | 2.07 | 6.71 | 1.92 | 6.28 | 1.29 |
 
 ### What the results show
 
@@ -287,9 +296,10 @@ The best seed of each optimizer against the baseline (`plot_sections.py`, all nu
 2. **The noisy sections are smoothed.** In the 15 m section (GPS error about 17 m) the tuned iNav-WHU filters stay at 5.7–7.3 m, against 9.1–10.0 m at `THETA0`; in the 5 m section 1.9–2.2 m against 2.8 m. On ETH, GPS velocity keeps every filter at 3–5 m in both noisy sections, tuned or not.
 3. **NIS is consistent now.** With the optimizer score, every iNav-WHU optimizer ends at mean NIS 2.95–3.17 for 3, and ETH at 5.2–9.5 for 6. `THETA0` is overconfident on the degraded GPS (13–17 on iNav-WHU). The mean is over the whole drive. The filter is not told when the GPS degrades, so inside the 15 m section its NIS is still 58–65 on iNav-WHU and 99–235 on ETH, and it is slightly underconfident elsewhere to make up for it.
 4. **ETH's IMU cannot bridge 82 s.** Tuning cuts the outage drift from 7.4 km to 50–292 m and the whole-drive RMSE_h from 609 m to 16.5–53.5 m, but that is still well above the raw GPS (4.61 m). The result depends on the seed (± 7–16 m). GA and DE seed 2 end on the identical θ: both start from the same initial population for the same seed, found their best at evaluation 3, and never improved on it in the other 997. On ETH, the score is dominated by how the outage drift happens to fall, which the optimizers cannot steer well.
-5. **GWO and PSO lead.** GWO has the best mean optimizer score on all three datasets. PSO is within 0.003 (`playground00`) and 0.02 (`street00`) of it, has the smallest spread on `street00`, and converges fastest on iNav-WHU (156 and 183 evaluations to 99 %, against 365–673 for the others). DE is last on every dataset. On `playground00` all four are within 0.08 of each other in the score.
+5. **GWO and PSO lead the four evolutionary methods.** Among GA, PSO, DE and GWO, GWO has the best mean optimizer score on all three datasets. PSO is within 0.003 (`playground00`) and 0.02 (`street00`) of it, has the smallest spread on `street00`, and converges fastest on iNav-WHU (156 and 183 evaluations to 99 %, against 365–673 for the others). DE is last on every dataset. On `playground00` all four are within 0.08 of each other in the score.
 6. **The plausibility rule.** It discarded 4–5 fixes in each iNav-WHU run and 20–60 of ETH's 13,118.
-7. **Compute.** A seed takes 1.8 min on ETH and 12.2–12.9 min on iNav-WHU; the run took 9.75 h (`--plan` estimated 6.0 h).
+7. **Compute.** A seed takes 1.8 min on ETH and 12.2–12.9 min on iNav-WHU; the run took 9.75 h (`--plan` estimated 6.0 h). BO adds 59–85 s of surrogate work per seed, which is about +70 % on ETH and +9–10 % on iNav-WHU.
+8. **BO has the best mean on ETH and `playground00` and gets there sooner.** Its mean score is lowest on ETH (27.01, with less than half the others' spread) and on `playground00` (1.814); on `street00` it is third (2.073, behind GWO and PSO). At 1,000 evaluations it is significantly better than DE on every dataset and GA on `street00` (Mann-Whitney p ≤ 0.032), and not distinguishable from the rest. It gets to good scores sooner: at 300 evaluations its mean on `playground00` (1.858) is already about what the others reach at 1,000, significantly ahead of all four (p ≤ 0.016). Its fitted model also shows that `log_r_vel` does not affect the iNav-WHU score (length scale at its upper bound), as expected without GPS velocity. Held-out noise seeds and the review's caveats apply to BO as to the others ([`REVIEW.md`](REVIEW.md)).
 
 ### Graphs
 
@@ -546,7 +556,7 @@ Recorded run (IMU, GPS, ground truth)
 ### Rules for a fair comparison
 
 - Same parameterization (`THETA_NAMES`), same bounds (`LOWER`, `UPPER`, centred on the dataset's `THETA0`), same fitness (`make_cost_fn`) and same budget (`max_evals`) for every optimizer.
-- Starting population: `np.random.default_rng(seed).uniform(lower, upper, (n_pop, n_dim))`. GA, DE and GWO put `THETA0` in as one member of the first population; PSO does not.
+- Starting population: `np.random.default_rng(seed).uniform(lower, upper, (n_pop, n_dim))`. GA, DE and GWO put `THETA0` in as one member of the first population; PSO does not. BO starts from `THETA0` plus a Latin hypercube of 99 points.
 - Budget: every fitness call counts, including the first population. Stop as soon as `n_evals` reaches `max_evals`.
 - Seeds are fixed and recorded, so every run can be reproduced.
 - Each run is written with `run_summary` and `save_run`, so every optimizer produces the same files: `runs.csv` (one row per seed) and `convergence_seed<seed>.csv` in `results/<dataset>/<NAME>/`.
@@ -626,7 +636,7 @@ Every run produces a row with these values, so the comparison can be laid out as
 | Optimizer | Whole-flight RMSE_h | vs baseline | vs GPS | Mean NIS | Evals to converge | N_eval | T_total | T_eval |
 |---|---|---|---|---|---|---|---|---|
 | Baseline | from `results/<dataset>/baseline/runs.csv` | – | | | – | 1 | – | – |
-| GA, PSO, DE, GWO | from `results/<dataset>/<NAME>/runs.csv` | | | | | | | |
+| GA, PSO, DE, GWO, BO | from `results/<dataset>/<NAME>/runs.csv` | | | | | | | |
 
 ## Results layout
 
@@ -659,7 +669,7 @@ git commit -m "Add main.py results"
 git switch main
 ```
 
-The largest files are the convergence curves (1,000 rows per seed) and the PSO, DE and GWO live logs (5,000 rows per optimizer and dataset), all well under GitHub's 50 MB recommendation.
+The largest files are the convergence curves (1,000 rows per seed) and the PSO, DE, GWO and BO live logs (5,000 rows per optimizer and dataset), all well under GitHub's 50 MB recommendation.
 
 ## Data
 

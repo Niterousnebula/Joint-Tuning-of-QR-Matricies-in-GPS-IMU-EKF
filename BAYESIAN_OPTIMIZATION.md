@@ -193,7 +193,7 @@ After a point is picked its variance is 0, so its EI is 0 and it cannot be picke
 | Posterior over the pool | $O(n^2 M)$ | under 1 s |
 | Batch of q picks | $O(q(nM + qM))$ | under 1 s |
 
-On ETH (10 s of GPU per batch) the surrogate takes about a third of the wall-clock time. On iNav-WHU (73 s per batch) it takes about a fifth.
+Measured over the full benchmark (§14.3): 59–85 s per seed in total, against 106 s of GPU time per seed on ETH (+72 %) and 732–772 s on iNav-WHU (+9 %).
 
 ## 12. Verification
 
@@ -226,16 +226,147 @@ The learned length scales say which parameters the score depends on. They are a 
 
 ## 14. Results
 
-<!-- BO_RESULTS -->
-Pending the benchmark run (`python main.py --optimizers BO`).
+Full benchmark: `python main.py --optimizers BO`, scenario `outages`, seeds 1–5, 1,000 evaluations per seed, on 29–30 November 2026 (3.85 h). Every final θ was re-scored by the filterpy reference, as for the other optimizers. GA, PSO, DE and GWO are the committed results of 22 November. Full tables: `results/outages/summary/results_table.md`, `best_values.md` and `sections.md`. Lower is better throughout.
+
+### 14.1 Final scores
+
+| Dataset | Optimizer | Score, mean ± std | Best seed | RMSE_h (m) | Mean NIS (dof) | Mann-Whitney p, BO vs this |
+|---|---|---:|---:|---:|---:|---:|
+| ETH | GA | 29.38 ± 6.50 | 19.70 | 25.44 ± 6.94 | 9.45 (6) | 0.31 |
+| | PSO | 28.86 ± 7.84 | 22.30 | 24.00 ± 6.62 | 8.00 | 1.00 |
+| | DE | 45.83 ± 15.01 | 27.37 | 39.90 ± 15.67 | 7.10 | **0.032** |
+| | GWO | 28.62 ± 12.11 | **17.20** | 26.06 ± 7.68 | 5.24 | 1.00 |
+| | **BO** | **27.01 ± 2.79** | 22.76 | **22.75 ± 2.55** | 5.24 | – |
+| `playground00` | GA | 1.853 ± 0.011 | 1.838 | 1.836 ± 0.029 | 3.05 (3) | 0.095 |
+| | PSO | 1.848 ± 0.024 | 1.821 | 1.844 ± 0.024 | 2.99 | 0.056 |
+| | DE | 1.922 ± 0.022 | 1.886 | 1.847 ± 0.037 | 3.17 | **0.008** |
+| | GWO | 1.845 ± 0.025 | 1.810 | 1.834 ± 0.028 | 2.98 | 0.151 |
+| | **BO** | **1.814 ± 0.028** | **1.792** | **1.812 ± 0.029** | 3.00 | – |
+| `street00` | GA | 2.265 ± 0.098 | 2.181 | 2.222 ± 0.109 | 2.95 (3) | **0.008** |
+| | PSO | 2.063 ± 0.055 | 1.982 | 2.059 ± 0.056 | 3.01 | 1.00 |
+| | DE | 2.347 ± 0.152 | 2.144 | 2.287 ± 0.144 | 3.11 | **0.008** |
+| | **GWO** | **2.041 ± 0.112** | **1.980** | **2.037 ± 0.110** | 3.00 | 0.151 (GWO lower) |
+| | BO | 2.073 ± 0.040 | 2.015 | 2.066 ± 0.040 | 3.00 | – |
+
+Per seed, BO scored 30.39, 26.90, 26.71, 28.29, 22.76 on ETH; 1.799, 1.792, 1.862, 1.803, 1.816 on `playground00`; and 2.098, 2.059, 2.015, 2.071, 2.121 on `street00`. With 5 seeds against 5, the smallest possible p is 0.008.
+
+- **ETH:** BO has the lowest mean and by far the smallest spread (± 2.8 against ± 6.5 to ± 15.0). Its worst seed (30.4) is better than the worst seed of every other optimizer, but its best seed (22.8) is not the best overall. Only the difference from DE is significant.
+- **`playground00`:** BO has the lowest mean, best seed and RMSE_h. The difference is significant against DE, and close to it against PSO (0.056) and GA (0.095).
+- **`street00`:** BO is third, 0.03 behind GWO and 0.01 behind PSO, which is not significant. It is significantly better than GA and DE, and has the smallest spread of the five.
+
+### 14.2 Convergence
+
+Mean over 5 seeds of the best score found after k evaluations:
+
+| Dataset | k | GA | PSO | DE | GWO | BO |
+|---|---:|---:|---:|---:|---:|---:|
+| ETH | 100 | 142.7 | 142.7 | 142.7 | 142.7 | 77.6 |
+| | 300 | 70.8 | 45.0 | 87.4 | 51.7 | **39.3** |
+| | 500 | 41.3 | 35.2 | 57.5 | 38.0 | **29.0** |
+| | 1,000 | 29.4 | 28.9 | 45.8 | 28.6 | **27.0** |
+| `playground00` | 100 | 2.277 | 2.277 | 2.277 | 2.277 | 2.198 |
+| | 300 | 2.015 | 1.950 | 2.122 | 2.010 | **1.858** |
+| | 500 | 1.912 | 1.879 | 2.055 | 1.903 | **1.823** |
+| | 1,000 | 1.853 | 1.848 | 1.922 | 1.845 | **1.814** |
+| `street00` | 100 | 3.265 | 3.265 | 3.265 | 3.265 | 2.932 |
+| | 300 | 2.657 | 2.274 | 2.725 | 2.402 | 2.296 |
+| | 500 | 2.338 | 2.192 | 2.475 | 2.208 | **2.159** |
+| | 1,000 | 2.265 | 2.063 | 2.347 | **2.041** | 2.073 |
+
+The four evolutionary methods share the same first 100 points for a given seed, so they are identical at k = 100. BO's initial design (`THETA0` plus a Latin hypercube) is not significantly better at k = 100 (p ≥ 0.15 on every dataset). Its lead appears once the GP starts choosing the points:
+
+- **At 300 evaluations**, BO is ahead of all four on `playground00` (p = 0.008–0.016) and ahead of GA and DE on `street00` (p = 0.008).
+- **At 500 evaluations**, it is ahead of all four on `playground00` (p ≤ 0.016) and on ETH (p = 0.056 against each).
+- **By 1,000 evaluations** the evolutionary methods have mostly caught up (§14.1).
+
+BO's mean at 300 evaluations on `playground00` (1.858) matches what GA, PSO and GWO reach at 1,000 (1.845–1.853). On ETH, BO's mean at 500 (29.0) matches theirs at 1,000 (28.6–29.4). This is the "fewer trials" property claimed in the project scope [9, 10]: here, about 2–3× fewer evaluations for the same score on two of the three datasets.
+
+The repository's `evals_to_converge` (99 % of the improvement from the first evaluation) gives BO 283 ± 153, 163 ± 68 and 573 ± 155 evaluations. Measured from a common point (k = 100, as `REVIEW.md` §I4 recommends) BO needs 566, 777 and 840, against 463–906 for the others. BO is still improving at the end of the budget: on iNav-WHU its best point came at evaluation 826–995 in 9 of 10 seeds. Like the other four, it has not converged by 1,000 evaluations.
+
+### 14.3 Compute
+
+The GA, PSO, DE and GWO benchmark ran on an RTX 4060 Laptop GPU; BO ran on an RTX 3050 Laptop GPU. The objective is float64 and deterministic, so accuracy is unaffected: GA seed 1, re-run on the 3050, finds the same best score to at least 10 digits on ETH (37.40040294) and on `playground00`. The 3050 is 1.35–1.39× slower per batch. Wall-clock time is affected:
+
+| | ETH | `playground00` |
+|---|---:|---:|
+| GA seed 1, GPU time per generation of 100, RTX 4060 (committed) | 10.6 s | 73.2 s |
+| GA seed 1, GPU time per generation of 100, RTX 3050 (re-run) | 14.7 s | 98.5 s |
+| BO, first batch of 100 (before any GP fit), RTX 3050 | 23.2–23.4 s (seeds 1–4), 21.8 s (seed 5) | 97.8–97.9 s (all seeds) |
+| BO, batch 2 of seed 5 (surrogate 0.6 s included), RTX 3050 | 15.1 s | – |
+
+The GPU pass for a batch of 100 costs the same whichever optimizer chose the candidates; GA's time per generation is flat to ± 0.1 s. On `playground00` BO's first batch took the same time as a GA generation on the same GPU. On ETH, seeds 1–4 ran about 1.6× slower throughout. Seed 5 dropped to GA's speed from its second batch, and the `street00` log shows slow stretches of +50–70 s per batch in seeds 2 and 3. The machine was also running the review's analysis scripts during those periods. BO's measured `T_total` (293, 1,050 and 1,230 s per seed) therefore mixes a slower GPU and a busy machine, and cannot be compared with the others' (`ISSUES.md` #19).
+
+The fair comparison counts the same GPU work as the others plus BO's own surrogate work, which `bo_log.csv` times separately:
+
+| Dataset | GPU time per seed, others (RTX 4060) | BO surrogate per seed | BO estimate on the RTX 4060 | Overhead |
+|---|---:|---:|---:|---:|
+| ETH | 106 s | 68–85 s | about 182 s | +72 % |
+| `playground00` | 732 s | 59–74 s | about 801 s | +9 % |
+| `street00` | 772 s | 63–78 s | about 840 s | +9 % |
+
+Some surrogate times were measured while the machine was busy, so they are upper bounds. The surrogate grows from about 0.5 s per batch at n = 100 to 19–24 s at n = 900 (median over seeds). On ETH it is a large share, because a GPU batch takes only 10.6 s. On iNav-WHU it is small. The overhead does not grow with the cost of the EKF, so the more expensive the filter, the cheaper BO's model is in relative terms.
+
+### 14.4 What the GP learned
+
+Length scales of the last fit (batch 9), in units of the unit cube (1 = the whole search range), median over 5 seeds. A short length scale means the score is sensitive to that parameter; a long one means it hardly matters.
+
+| Parameter | ETH | `playground00` | `street00` |
+|---|---:|---:|---:|
+| `log_q_acc` | 0.52 | 5.05 | 1.54 |
+| `log_q_gyro` | **0.29** | 1.38 | 1.92 |
+| `log_q_ba` | 0.86 | 1.00 | 0.74 |
+| `log_q_bg` | 0.66 | 0.50 | **0.31** |
+| `log_r_xy` | 0.60 | **0.33** | 0.46 |
+| `log_r_z` | 1.42 | 0.44 | 0.38 |
+| `log_r_vel` | 0.62 | 20.0 (upper bound) | 20.0 (upper bound) |
+| Noise variance σ_n² (of standardised log score) | 0.05–0.22 | < 10⁻⁵ | < 10⁻⁵ |
+
+- **`log_r_vel` has no effect on iNav-WHU.** Its length scale reached the upper bound on every seed of both drives. This matches the code: iNav-WHU has no GPS velocity, so R_vel is never used (`ISSUES.md` #7). The GP found this from the scores alone.
+- **The iNav-WHU score depends mainly on R (`log_r_xy`, `log_r_z`) and the gyro bias walk (`log_q_bg`).** `log_q_acc` barely matters on `playground00` (length scale 5, five times the search range), which is why the five optimizers' best `log_q_acc` values span −8.4 to −4.7 at equal accuracy (`ISSUES.md` #9).
+- **On ETH every parameter matters, and the surface is rough.** The GP needs a noise term of 5–22 % of the variance, while on iNav-WHU it interpolates exactly (σ_n² at the lower bound). This is the outage-drift sensitivity of `REVIEW.md` §I3. It is also why BO's advantage is clearest on `playground00`, where the surface is smooth, and least clear on ETH.
+
+### 14.5 Out-of-sample checks
+
+The same checks as `REVIEW.md` §5, applied to BO's best θ (seed 5 on ETH, 2 on `playground00`, 3 on `street00`). RMSE_h in metres.
+
+| Best θ → scored on | GA | PSO | DE | GWO | BO |
+|---|---:|---:|---:|---:|---:|
+| ETH, seed 0 (tuned on) | 19.6 | 16.5 | 20.3 | 16.6 | 20.6 |
+| ETH, section seeds 1 / 2 / 3 | 367 / 211 / 157 | 112 / 163 / 126 | 68 / 69 / 84 | 144 / 215 / 109 | 258 / 100 / 94 |
+| `playground00`, seed 0 (tuned on) | 1.83 | 1.81 | 1.80 | 1.81 | 1.79 |
+| `playground00`, seeds 1 / 2 / 3 | 1.77 / 3.24 / 2.29 | 1.77 / 3.00 / 2.32 | 2.13 / 3.06 / 2.37 | 2.14 / 3.42 / 2.56 | 1.99 / 3.13 / 2.38 |
+| `street00`, seed 0 (tuned on) | 2.16 | 1.98 | 2.09 | 1.97 | 2.01 |
+| `street00`, seeds 1 / 2 / 3 | 2.29 / 2.30 / 2.64 | 2.40 / 2.45 / 2.94 | 3.04 / 2.76 / 3.40 | 2.42 / 2.57 / 3.39 | **2.13 / 2.30 / 2.52** |
+| `playground00` θ → `street00` | 3.12 | 4.20 | 4.59 | 3.84 | 3.56 |
+| `street00` θ → `playground00` | 1.84 | 2.07 | 2.05 | 1.98 | 2.40 |
+
+NIS of BO's best θ, split as in `REVIEW.md` §I2: inside sections 1–2 / outside the sections:
+
+| Dataset | GA, PSO, DE, GWO | BO |
+|---|---|---|
+| ETH | 52–122 / 0.55–2.9 | 27.9 / 2.26 |
+| `playground00` | 30–34 / 0.07–0.10 | 33.8 / 0.08 |
+| `street00` | 33–36 / 0.04–0.07 | 33.9 / 0.08 |
+
+- **ETH:** BO's θ fails out of sample like the others' (94–258 m against 20.6 m on the tuning seed). No optimizer can fix this; the cause is the 82 s outage and ETH's IMU (`REVIEW.md` §I3).
+- **iNav-WHU:** BO's θ beats `THETA0` on all six held-out (drive, seed) pairs. On `street00` it is the best of the five θ on every held-out seed, although it was third on the tuning seed. On `playground00` it is mid-pack. Its cross-drive transfer is no better than the others'. Each cell is a single θ, so this ranks five parameter sets, not five optimizers.
+- **NIS:** BO meets the same mean NIS target and is inconsistent in the same way on iNav-WHU (about 10× over-confident in the noisy sections and 40× under-confident elsewhere). That comes from the constant-R model, not from the optimizer.
+
+### 14.6 Conclusions
+
+1. **Under the same budget, objective and GPU evaluator, BO is the best or level-best of the five optimizers on the tuning realisation.** It has the lowest mean score on ETH and `playground00`, is within the seed spread of the best on `street00`, and has the smallest spread on ETH and `street00`. At 1,000 evaluations it is significantly better than DE (all datasets) and GA (`street00`), and not distinguishable from PSO and GWO.
+2. **BO's main advantage is sample efficiency.** It reaches the others' final scores in roughly 300–500 evaluations on `playground00` and ETH, with significance on `playground00`. When each evaluation is expensive, a smaller budget would favour BO more strongly.
+3. **The cost is modest when the EKF is expensive.** About 70 s of surrogate work per seed adds 9 % on iNav-WHU and about 70 % on ETH, whose filter runs are cheap.
+4. **The GP model is useful in itself.** It found, without being told, that `log_r_vel` does not affect the iNav-WHU score and that `log_q_acc` barely affects `playground00`. Its noise estimate measures how rough each dataset's score surface is.
+5. **BO does not change the review's conclusions about the problem** (`REVIEW.md` §6). ETH results do not generalise, mean NIS ≈ dof is not consistency, and tuned θ sit on the search bounds (BO: `log_r_xy` on 3 of 5 `street00` seeds, `log_q_ba` on 2 of 5 ETH seeds). Those come from the scenario, the objective and the filter model, not from the optimizer.
 
 ## 15. Limitations
 
-1. **A rough objective weakens the surrogate.** On ETH the score is dominated by the 82 s outage drift, which is extremely sensitive to θ (`REVIEW.md` §I3). The GP absorbs this as noise ($\sigma_n^2$ ≈ 0.05–0.4 of the variance), and the model's predictions are correspondingly vague. BO cannot do better than the information the score carries.
+1. **A rough objective weakens the surrogate.** On ETH the score is dominated by the 82 s outage drift, which is extremely sensitive to θ (`REVIEW.md` §I3). The GP absorbs this as noise ($\sigma_n^2$ ≈ 0.05–0.22 of the variance at the last batch, against < 10⁻⁵ on iNav-WHU; §14.4), and the model's predictions are correspondingly vague. BO cannot do better than the information the score carries.
 2. **Large batches dilute BO's advantage.** BO is most efficient when every evaluation is chosen with all previous results in hand. With q = 100 and 10 rounds, it adapts only 9 times, the same number of rounds as the evolutionary methods. A smaller batch would adapt more often but would cost more GPU passes per evaluation, which the shared budget does not allow.
 3. **Stationary kernel.** One set of length scales applies everywhere. The score is smoother in some regions (the iNav optimum) than others (the edge of filter divergence).
 4. **Discrete acquisition maximisation.** EI is maximised over 5,120 pool points, not continuously. The local part of the pool limits the loss near the best points.
-5. **The tuned θ is still in-sample.** BO tunes the same single noise realisation as the other optimizers. `REVIEW.md` §5 shows why it should be checked on held-out section seeds.
+5. **The tuned θ is still in-sample.** BO tunes the same single noise realisation as the other optimizers. On ETH its best θ scores 94–258 m on held-out section seeds (§14.5).
 
 ## References (from the project scope)
 
