@@ -7,21 +7,25 @@ tables and graphs.
     python main.py --smoke         # tiny budget into results_smoke/<scenario>/, checks the pipeline
 
 Scenarios (SCENARIOS below), results in results/<scenario>/:
-    outages   (default) eth, inavwhu/playground00 and inavwhu/street00 with the raw GPS, except three
+    benchmark (default) the two public iNav-WHU drives of "outages" and our three car drives of "rig".
+              ETH is left out: any GPS outage long enough to matter (65-130 s for 76.2 m of its slow
+              flight) drifts by hundreds of metres to kilometres wherever it is placed.
+    outages   eth, inavwhu/playground00 and inavwhu/street00 with the raw GPS, except three
               sections of 250 ft (76.2 m) of travel at 25, 50 and 75 % of the path: about 5 m added
               error, about 15 m, and a complete outage. Also writes
               sections.md/png (plot_sections.py): how each filter behaves in those sections.
     rig       our own car drives carA, carB and carC (raw_data/rig/): raw GPS at 0.5 Hz, 100 Hz IMU,
               truth = the centre line of the OpenStreetMap road followed (data_pipeline/osm_truth.py).
-              python main.py --scenario rig
 Optimizer score (NIS_WEIGHT): accuracy and consistency together, score = RMSE_h * (1 + |log10(mean
 NIS / dof)|) (ekf.tuning.objective_value). GPS plausibility rule (PLAUSIBILITY): discard any fix the
-platform could not have reached at MAX_SPEED (ekf.filter.OPTIONS).
+platform could not have reached at its top speed (ekf.data.MAX_SPEED_MS: 6 m/s on foot, 35 m/s by car).
 Preparing the datasets processes raw_data/ if needed and writes the degraded copies
 (make_noisy_gps.py): the tuning copy (noise seed 0) and the held-out copies (seeds held_out.HELD_OUT_SEEDS);
 both steps are skipped when the files exist. Optimizers, one after another so the GPU serves one at a
 time: GA, PSO, DE, GWO and BO, each with its own config (population 100, 1,000 evaluations per seed,
-seeds 1-10, BACKEND = "gpu"), each run on its own random stream (ekf.optimizer_rng). Per dataset:
+seeds 1-10, BACKEND = "gpu"), each run on its own random stream (ekf.optimizer_rng). The seeds of one
+optimizer run side by side and share each GPU pass (ekf.gpu.SeedBatch: 10 x 100 = 1,000 candidates per
+pass, about 2.7x faster than one seed at a time); --no-seed-batch runs them one after another. Per dataset:
 
     1. validation   the first candidates GA scores for seed 1 are scored again by the filterpy
                     reference on the CPU; the run stops if any difference (score, RMSE, NIS) exceeds the
@@ -38,7 +42,7 @@ and finally results/summary/: the table over all datasets, the significance, fix
 parameter-spread tables and the summary figures (one panel per dataset); an OpenStreetMap map per dataset
 (plot_maps.py); the per-section metrics (plot_sections.py, outages only); and the out-of-sample check
 (held_out.py): every tuned theta scored by the CPU reference on new noise draws and on the other iNav-WHU
-drive (outages), or on the other two car drives (rig).
+drive (iNav-WHU), or on the other two car drives (rig).
 
 Resumable: a seed whose runs.csv row, convergence curve and incumbents file are complete and carry
 the current ekf.BENCHMARK_VERSION is skipped, so the command can be stopped and started again;
@@ -70,24 +74,25 @@ SOURCES = ["eth", "inavwhu/playground00", "inavwhu/street00"]
 # Scenario outages: raw GPS with the make_noisy_gps.SECTIONS degraded (5 m, 15 m, outage), seed 0.
 # Scenario rig: our own car drives (raw_data/rig/, data_pipeline/adapters/rig.py), raw GPS, truth = the
 # centre line of the OpenStreetMap road followed (data_pipeline/osm_truth.py).
+RIG = ["rig/carA", "rig/carB", "rig/carC"]
 SCENARIOS = {
+    "benchmark": [sections_id(source) for source in SOURCES if source != "eth"] + RIG,
     "outages": [sections_id(source) for source in SOURCES],
-    "rig": ["rig/carA", "rig/carB", "rig/carC"],
+    "rig": RIG,
 }
-SCENARIO = "outages"
+SCENARIO = "benchmark"
 DATASETS = SCENARIOS[SCENARIO]
 # Weight of NIS consistency in the objective per scenario (ekf.tuning.OBJECTIVE): 0 = RMSE_h alone.
-NIS_WEIGHT = {"outages": 1.0, "rig": 1.0}
+NIS_WEIGHT = {"benchmark": 1.0, "outages": 1.0, "rig": 1.0}
 # GPS plausibility rule per scenario (ekf.filter.OPTIONS["plausibility"]: discard a fix the platform could
-# not have reached since the last accepted one).
-PLAUSIBILITY = {"outages": True, "rig": True}
-# Top speed for that rule (ekf.filter.OPTIONS["max_speed_ms"]): walking-speed platforms in outages (ETH and
-# iNav-WHU, 2-5 m/s), cars in rig (up to 24 m/s in the GPS).
-MAX_SPEED = {"outages": 6.0, "rig": 35.0}
+# not have reached since the last accepted one; the top speed is per dataset, ekf.data.MAX_SPEED_MS).
+PLAUSIBILITY = {"benchmark": True, "outages": True, "rig": True}
 OPTIMIZERS = ["GA", "PSO", "DE", "GWO", "BO"]
 LIVE_LOGS = {"PSO": "pso_log.csv", "DE": "de_log.csv", "GWO": "gwo_log.csv", "BO": "bo_log.csv"}   # GA keeps no live log
 SMOKE = {"population_size": 4, "max_evals": 8, "seeds": (1, 2), "validate": 4}
-STEP_SECONDS = 3.6e-6      # GPU s per candidate per EKF step at population 100 (RTX 3050 Laptop, ETH: 0.147 s / 40,576 steps)
+SEED_BATCH = True          # run the seeds of an optimizer side by side, sharing each GPU pass (ekf.gpu.SeedBatch)
+# GPU s per candidate per EKF step against candidates per pass (RTX 4060 Laptop, 100 s of rig/carB; see ekf.gpu)
+STEP_SECONDS = {100: 2.9e-6, 200: 1.9e-6, 500: 1.25e-6, 1000: 1.08e-6}
 
 
 # ---------------------------------------------------------------------------
@@ -276,7 +281,13 @@ def baseline(data, out):
     return {"rmse_h": rmse_base, "rmse_gps": rmse_gps}
 
 
-def run_optimizer(name, data, out, smoke):
+def step_seconds(per_pass):
+    """GPU seconds per candidate and EKF step for a pass of per_pass candidates (from STEP_SECONDS)."""
+    sizes = sorted(STEP_SECONDS)
+    return float(np.interp(np.log(per_pass), np.log(sizes), [STEP_SECONDS[k] for k in sizes]))
+
+
+def run_optimizer(name, data, out, smoke, seed_batch=SEED_BATCH):
     population, max_evals, seeds = budget_of(name, smoke)
     states = {s: seed_state(out, s, max_evals, population) for s in seeds}
     to_run = [s for s, st in states.items() if st == "run"]
@@ -289,8 +300,17 @@ def run_optimizer(name, data, out, smoke):
         for s in to_run:                                # an incumbents file belongs to the run it was made from
             (out / f"incumbents_seed{s}.csv").unlink(missing_ok=True)
         module = importlib.import_module(name)
-        module.run_experiment(max_evals=max_evals, seeds=tuple(to_run), out_dir=out,
-                              population_size=population, n_workers=1, backend="gpu", data=data)
+        kwargs = dict(max_evals=max_evals, out_dir=out, population_size=population, n_workers=1, backend="gpu",
+                      data=data)
+        if seed_batch and len(to_run) > 1:
+            from ekf.gpu import SeedBatch
+            say(f"  seeds {to_run} side by side: {population} x {len(to_run)} candidates per GPU pass")
+            batch = SeedBatch()
+            with ekf.reuse_evaluations():               # one THETA0 baseline run for all the seeds
+                batch.run({s: (lambda s=s: module.run_experiment(seeds=(s,), **kwargs)) for s in to_run})
+            say(f"  {len(batch.passes)} GPU passes, {min(batch.passes)}-{max(batch.passes)} candidates each")
+        else:
+            module.run_experiment(seeds=tuple(to_run), **kwargs)
     t_search = time.perf_counter() - t0
 
     from ekf.gpu import TOL_RMSE
@@ -330,12 +350,15 @@ def run_optimizer(name, data, out, smoke):
     return {"seeds_run": to_run, "search_s": t_search, "incumbents_s": t_inc, "checks": checks}
 
 
-def plan(datasets, smoke):
-    say("Plan (estimate from the dataset sizes; GPU time scales with EKF steps per candidate):")
+def plan(datasets, smoke, seed_batch=SEED_BATCH):
+    population, _, seeds = budget_of("GA", smoke)
+    per_pass = population * (len(seeds) if seed_batch else 1)
+    say(f"Plan (estimate from the dataset sizes; GPU time scales with EKF steps per candidate; {per_pass} "
+        f"candidates per GPU pass{', seeds side by side' if seed_batch else ''}):")
     total = 0.0
     for ds in datasets:
         n_pred, n_upd = dataset_steps(ds)
-        per_cand = (n_pred + n_upd) * STEP_SECONDS
+        per_cand = (n_pred + n_upd) * step_seconds(per_pass)
         evals = sum(budget_of(o, smoke)[1] * len(budget_of(o, smoke)[2]) for o in OPTIMIZERS)
         search = evals * per_cand
         extra = 0.05 * search                       # baseline, validation, re-scoring, incumbents' NIS
@@ -358,19 +381,20 @@ def main():
     p.add_argument("--validate-candidates", type=int, default=24,
                    help="candidates in each dataset's GPU vs filterpy check")
     p.add_argument("--validate-workers", type=int, default=max(1, min(12, (os.cpu_count() or 2) - 2)))
+    p.add_argument("--no-seed-batch", dest="seed_batch", action="store_false", default=SEED_BATCH,
+                   help="run the seeds of an optimizer one after another (one population per GPU pass)")
     p.add_argument("--allow-any-branch", action="store_true")
     a = p.parse_args()
     a.datasets = a.datasets or SCENARIOS[a.scenario]
     ekf.tuning.OBJECTIVE["nis_weight"] = NIS_WEIGHT[a.scenario]
     ekf.filter.OPTIONS["plausibility"] = PLAUSIBILITY[a.scenario]
-    ekf.filter.OPTIONS["max_speed_ms"] = MAX_SPEED[a.scenario]
 
     if not a.smoke:
         check_configs()
     if not a.plots_only:
         prepare(a.datasets)
     if a.plan:
-        plan(a.datasets, a.smoke)
+        plan(a.datasets, a.smoke, a.seed_batch)
         return
     root = results_root(a.scenario, a.smoke)
     if a.plots_only:
@@ -408,7 +432,7 @@ def main():
                                "gpu": torch.cuda.get_device_name(0)},
                "filter_options": dict(ekf.filter.OPTIONS), "objective": dict(ekf.tuning.OBJECTIVE),
                "configs": {o: {k: getattr(config(o), k) for k in dir(config(o)) if k.isupper()} for o in a.optimizers},
-               "budget_override": SMOKE if a.smoke else None, "datasets_done": {}}
+               "budget_override": SMOKE if a.smoke else None, "seed_batch": a.seed_batch, "datasets_done": {}}
     manifest_path = root / "main_manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {"sessions": []}
     manifest["sessions"].append(session)
@@ -433,9 +457,10 @@ def main():
             if not val["passed"]:
                 raise SystemExit(f"{ds}: GPU vs filterpy validation failed; see {out / 'validation'}")
             info = {"theta0": dict(zip(ekf.THETA_NAMES, data["theta0"].tolist())),
+                    "max_speed_ms": ekf.filter.OPTIONS["max_speed_ms"],
                     "validation": val, "baseline": baseline(data, out / "baseline"), "optimizers": {}}
             for name in a.optimizers:
-                info["optimizers"][name] = run_optimizer(name, data, out / name, a.smoke)
+                info["optimizers"][name] = run_optimizer(name, data, out / name, a.smoke, a.seed_batch)
                 session["datasets_done"][ds] = info
                 save_manifest()
             plot_response.dataset_figures(out, ds, a.optimizers)

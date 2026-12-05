@@ -9,6 +9,7 @@ times the run.
 """
 import time
 import zlib
+from contextlib import contextmanager
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -200,6 +201,23 @@ def nis_split(innovation_log, sections):
 # ---------------------------------------------------------------------------
 # Canonical fitness
 # ---------------------------------------------------------------------------
+_REUSE = None           # [(data, key, result)] of recent canonical runs, while reuse_evaluations() is active
+
+
+@contextmanager
+def reuse_evaluations():
+    """Inside, a canonical evaluate (no bias0, no x0) of a theta just run on the same data object, with the
+    same OPTIONS and OBJECTIVE, returns the earlier result instead of running the filter again. main.py
+    uses it while the seeds of an optimizer run side by side: each seed's run_experiment scores THETA0 on
+    the CPU for its baseline column, and that is one run, not ten."""
+    global _REUSE
+    _REUSE, saved = [], _REUSE
+    try:
+        yield
+    finally:
+        _REUSE = saved
+
+
 def evaluate(data, theta, bias0=None, x0=None):
     """One complete EKF run for theta, with the fitness and the secondary diagnostics.
 
@@ -209,8 +227,23 @@ def evaluate(data, theta, bias0=None, x0=None):
 
     bias0 (optional, 6 values [b_a, b_g]) sets the initial bias states, which the filter
     then keeps estimating; x0 (optional) replaces the initial state from init_state.
-    Without them the run is the canonical one.
+    Without them the run is the canonical one (and may be reused inside reuse_evaluations()).
     """
+    if _REUSE is not None and bias0 is None and x0 is None:
+        key = (np.asarray(theta, dtype=float).tobytes(), tuple(sorted(OPTIONS.items())),
+               tuple(sorted(OBJECTIVE.items())))
+        for d, k, result in _REUSE:
+            if d is data and k == key:
+                return result
+        result = _evaluate(data, theta)
+        _REUSE.append((data, key, result))
+        del _REUSE[:-2]
+        return result
+    return _evaluate(data, theta, bias0, x0)
+
+
+def _evaluate(data, theta, bias0=None, x0=None):
+    """The filter run behind evaluate."""
     Q_c, R = theta_to_QR(theta)
     x_init, P0 = init_state(data)
     x0 = x_init if x0 is None else np.array(x0, dtype=float)
@@ -341,9 +374,11 @@ class FitnessTracker:
         self.backend = backend
         self._pool = None
         self._gpu = None
+        self.seeds_batched = 1
         if backend == "gpu":
             from .gpu import gpu_evaluator
             self._gpu = gpu_evaluator(data)
+            self.seeds_batched = getattr(self._gpu, "n_members", 1)
         self.history = []                   # one dict per evaluation
         self.best_theta, self.best_cost = None, np.inf
         self.evals_to_best = 0
@@ -564,7 +599,10 @@ def run_summary(data, tracker, optimizer, seed, rmse_gps=None, rmse_baseline=Non
            "gate_enabled": bool(OPTIONS["gate"]), "init_heading": bool(OPTIONS["init_heading"]),
            "plausibility": bool(OPTIONS["plausibility"]),
            "max_speed_ms": float(OPTIONS["max_speed_ms"]),
-           "n_gate_rejected": result["n_rejected"]}
+           "n_gate_rejected": result["n_rejected"],
+           # seeds whose populations shared each GPU pass (ekf.gpu.SeedBatch); above 1, t_total and
+           # t_objective are wall-clock times of the shared passes, not of this seed alone
+           "seeds_batched": int(getattr(tracker, "seeds_batched", 1))}
     if rmse_baseline is not None:
         row["delta_vs_baseline"] = result["rmse_h"] - rmse_baseline
         row["improvement_vs_baseline_pct"] = 100.0 * (rmse_baseline - result["rmse_h"]) / rmse_baseline

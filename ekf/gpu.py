@@ -22,6 +22,7 @@ A failed candidate (diverged state or a singular innovation covariance) scores
 PENALTY, as in `tuning.evaluate`; its arithmetic keeps running inside the batch but
 never touches the other candidates.
 """
+import threading
 import time
 
 import numpy as np
@@ -95,7 +96,7 @@ class _Batch:
         self.nis_sum, self.n_upd = z(B), z(B)
         self.t_last, self.n_rej = z(B), z(B)        # time of the last accepted fix, fixes rejected
         self.p_last = z(B, 2)                       # plausibility rule: position at the last accepted fix
-        self.pos_log = z(ev.n_imu, B, 3)
+        self.pos_log = z(ev.n_slots + 1, B, 3)    # positions at the steps the errors need, + a scratch row
         self.s = torch.zeros(1, dtype=torch.long, device=dev)   # IMU step counter (k - 1)
         self.u = torch.zeros(1, dtype=torch.long, device=dev)   # GPS update counter
         self.graphs = None
@@ -161,8 +162,18 @@ class GpuEvaluator:
         # np.interp(t_true, t_imu, p) as index + slope terms, evaluated on the GPU
         t_true = data["t_true"]
         jj = np.clip(np.searchsorted(t_imu, t_true, side="right") - 1, 0, n_imu - 2)
-        self.i0 = torch.as_tensor(jj, device=dev)
-        self.i1 = torch.as_tensor(jj + 1, device=dev)
+        # Only the steps that interpolation reads are kept (the two around each truth time, the first and
+        # the last), so the log holds about 2 x n_true rows instead of n_imu: about 10 times less memory on
+        # iNav-WHU, which lets 1,000 candidates share a pass (SeedBatch). Every other step writes into a
+        # scratch row that is never read.
+        keep = np.unique(np.r_[0, jj, jj + 1, n_imu - 1])
+        self.n_slots = len(keep)
+        slot = np.full(n_imu, self.n_slots)                          # the scratch row
+        slot[keep] = np.arange(self.n_slots)
+        self.slot = torch.as_tensor(slot, device=dev)
+        self.slot_first, self.slot_last = int(slot[0]), int(slot[n_imu - 1])
+        self.i0 = torch.as_tensor(slot[jj], device=dev)
+        self.i1 = torch.as_tensor(slot[jj + 1], device=dev)
         self.dx = T(t_imu[jj + 1] - t_imu[jj]).view(-1, 1, 1)
         self.xo = T(t_true - t_imu[jj]).view(-1, 1, 1)
         self.below = torch.as_tensor(t_true < t_imu[0], device=dev).view(-1, 1, 1)
@@ -287,7 +298,7 @@ class GpuEvaluator:
 
     def _end_step(self, b):
         """Log the position for step k and apply run_ekf's divergence check."""
-        b.pos_log.index_copy_(0, b.s + 1, b.x[:, 0:3].unsqueeze(0))
+        b.pos_log.index_copy_(0, self.slot.index_select(0, b.s + 1), b.x[:, 0:3].unsqueeze(0))
         bad = ~torch.isfinite(b.x).all(dim=1) | (b.x[:, 0:3].abs().amax(dim=1) > MAX_POSITION)
         b.failed |= bad
         b.s += 1
@@ -315,7 +326,7 @@ class GpuEvaluator:
         b.p_last.copy_(self.x0[0:2].expand(b.B, -1))
         b.n_rej.zero_()
         b.pos_log.zero_()
-        b.pos_log[0] = self.x0[0:3]
+        b.pos_log[self.slot_first] = self.x0[0:3]
         b.s.zero_()
         b.u.zero_()
 
@@ -368,7 +379,8 @@ class GpuEvaluator:
         pos = b.pos_log
         p0, p1 = pos.index_select(0, self.i0), pos.index_select(0, self.i1)
         est = (p1 - p0) / self.dx * self.xo + p0
-        est = torch.where(self.below, pos[0:1], torch.where(self.above, pos[-1:], est))
+        first, last = pos[self.slot_first:self.slot_first + 1], pos[self.slot_last:self.slot_last + 1]
+        est = torch.where(self.below, first, torch.where(self.above, last, est))
         err = est - self.p_true                                      # n_true x B x 3
         rmse_h = torch.sqrt(torch.mean(torch.hypot(err[..., 0], err[..., 1]) ** 2, dim=0))
         rmse_v = torch.sqrt(torch.mean(err[..., 2] ** 2, dim=0))
@@ -393,11 +405,137 @@ _EVALUATORS = {}
 
 
 def gpu_evaluator(data, device="cuda", use_graphs=True):
-    """One cached evaluator per dataset object (the GPU buffers are reused across seeds)."""
+    """One cached evaluator per dataset object (the GPU buffers are reused across seeds).
+
+    Inside SeedBatch.run the caller gets a stand-in whose fitness() pools its candidates with the
+    other seeds' into one GPU pass."""
     key = (id(data), device, use_graphs)
     if key not in _EVALUATORS:
         _EVALUATORS[key] = (data, GpuEvaluator(data, device=device, use_graphs=use_graphs))
-    return _EVALUATORS[key][1]
+    ev = _EVALUATORS[key][1]
+    batch = getattr(_LOCAL, "batch", None)
+    return ev if batch is None else _PooledEvaluator(batch, _LOCAL.member, ev)
+
+
+# ---------------------------------------------------------------------------
+# Several seeds in one GPU pass
+# ---------------------------------------------------------------------------
+# One pass of the batched EKF costs about the same for 100 candidates as for several hundred: at 100 the
+# GPU mostly waits on the per-step launches. Measured on an RTX 4060 Laptop GPU (100 s of rig/carB):
+# 2.9 us per candidate and EKF step at 100 candidates, 1.9 at 200, 1.25 at 500, 1.08 at 1,000. So main.py
+# runs the seeds of one optimizer side by side and scores their populations together: 10 seeds x 100 =
+# 1,000 candidates per pass, about 2.7 times faster than one seed at a time.
+_LOCAL = threading.local()
+
+
+class SeedBatch:
+    """Run several seeds of one optimizer as threads that share each GPU pass.
+
+    run({member: fn}) starts one thread per member, each calling its fn (one seed's whole run, with its
+    own tracker and random stream, exactly as when run alone). Only one thread runs at a time: a thread
+    hands over when it asks for a population to be scored, and waits until every member still running has
+    done the same; the last one to ask scores all the populations in one GPU pass, in member order, and
+    the threads then continue one by one. So nothing an optimizer does on the CPU (its own logic, log and
+    results files) runs concurrently, and a seed's results do not depend on thread timing: they are the
+    ones it gets alone, up to floating-point rounding in the GPU pass (a numerically chaotic candidate can
+    score differently in a pass of another size, as it can on another GPU).
+    """
+
+    def __init__(self):
+        self.cv = threading.Condition()
+        self.active = set()
+        self.pending = {}         # member -> (evaluator, thetas) waiting for the next pass
+        self.results = {}         # member -> fitness array (or the exception the pass raised)
+        self.holder = None        # the member whose thread is running
+        self.passes = []          # candidates per GPU pass
+
+    def run(self, jobs):
+        """jobs: {member: callable}. Returns when every member has finished; re-raises the first error."""
+        self.active = set(jobs)
+        errors = {}
+
+        def body(member, fn):
+            _LOCAL.batch, _LOCAL.member = self, member
+            self._take(member)
+            try:
+                fn()
+            except BaseException as err:          # reported to the caller after the others finish
+                errors[member] = err
+            finally:
+                _LOCAL.batch = None
+                self._leave(member)
+
+        threads = [threading.Thread(target=body, args=(m, fn), name=f"seed-{m}", daemon=True)
+                   for m, fn in jobs.items()]
+        for t in threads:
+            t.start()
+        for t in threads:
+            while t.is_alive():
+                t.join(0.5)                       # short waits, so Ctrl+C reaches the main thread
+        if errors:
+            raise errors[min(errors)]
+
+    def _take(self, member):
+        with self.cv:
+            while self.holder is not None:
+                self.cv.wait()
+            self.holder = member
+
+    def _leave(self, member):
+        with self.cv:
+            self.active.discard(member)
+            if self.holder == member:
+                self.holder = None
+            self._flush_if_ready()
+            self.cv.notify_all()
+
+    def _flush_if_ready(self):
+        """With the lock held: score every pending population once each running member has one."""
+        if not self.pending or not self.active <= set(self.pending):
+            return
+        members = sorted(self.pending)
+        groups = {}
+        for m in members:
+            groups.setdefault(id(self.pending[m][0]), []).append(m)
+        for ms in groups.values():
+            ev = self.pending[ms[0]][0]
+            sizes = [len(self.pending[m][1]) for m in ms]
+            try:
+                fit = ev.fitness(np.concatenate([self.pending[m][1] for m in ms]))
+                for m, part in zip(ms, np.split(fit, np.cumsum(sizes)[:-1])):
+                    self.results[m] = part
+            except BaseException as err:
+                for m in ms:
+                    self.results[m] = err
+            self.passes.append(int(sum(sizes)))
+        self.pending.clear()
+
+    def fitness(self, member, evaluator, thetas):
+        with self.cv:
+            self.pending[member] = (evaluator, np.atleast_2d(np.asarray(thetas, dtype=float)))
+            self.holder = None
+            self._flush_if_ready()
+            self.cv.notify_all()
+            while member not in self.results:
+                self.cv.wait()
+            out = self.results.pop(member)
+            while self.holder is not None:
+                self.cv.wait()
+            self.holder = member
+        if isinstance(out, BaseException):
+            raise out
+        return out
+
+
+class _PooledEvaluator:
+    """What a tracker gets inside SeedBatch.run: fitness() goes through the shared pass."""
+
+    def __init__(self, batch, member, evaluator):
+        self.batch, self.member, self.evaluator = batch, member, evaluator
+        self.n_members = len(batch.active)
+
+    def fitness(self, thetas):
+        return self.batch.fitness(self.member, self.evaluator, thetas)
 
 
 def clear_cache():

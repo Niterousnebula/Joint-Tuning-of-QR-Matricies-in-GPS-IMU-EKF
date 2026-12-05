@@ -36,14 +36,15 @@ Shared code (filter, fitness, pipeline) changes on `main`. An optimizer is edite
 One command prepares the datasets, runs GA, PSO, DE, GWO and BO on each of them, one optimizer at a time on the GPU, and builds every table and graph:
 
 ```bash
-python main.py                      # scenario "outages" (the default)
+python main.py                      # scenario "benchmark" (the default)
 ```
 
 A scenario is a set of datasets with its own results folder, `results/<scenario>/` (`SCENARIOS` in `main.py`):
 
 | Scenario | GPS | Results |
 |---|---|---|
-| `outages` (default) | Raw GPS, except three sections of 250 ft (76.2 m) of travel: about 5 m added error, about 15 m, and a complete outage ([below](#scenario-outages-raw-gps-with-degraded-sections)) | `results/outages/`, [Results](#results) |
+| `benchmark` (default) | The two public iNav-WHU drives of `outages` (`playground00`, `street00`) and our three car drives of `rig` (`carA`, `carB`, `carC`): 5 datasets. ETH is left out ([why](#why-eth-is-left-out)) | `results/benchmark/` (not run yet) |
+| `outages` | Raw GPS, except three sections of 250 ft (76.2 m) of travel: about 5 m added error, about 15 m, and a complete outage ([below](#scenario-outages-raw-gps-with-degraded-sections)) | `results/outages/`, [Results](#results) |
 | `rig` | Our own car drives `rig/carA`, `rig/carB`, `rig/carC`, raw GPS; truth = the centre line of the OpenStreetMap road followed ([below](#scenario-rig-our-own-car-drives)) | `results/rig/` (not run yet) |
 
 | Option | Does |
@@ -53,6 +54,7 @@ A scenario is a set of datasets with its own results folder, `results/<scenario>
 | `--scenario` | A scenario of `SCENARIOS` (default `outages`) |
 | `--plots-only` | Rebuilds the tables and figures from `results/<scenario>/` (and scores whatever the out-of-sample check is missing) |
 | `--datasets`, `--optimizers` | A subset, e.g. `--datasets eth_outages_s0 --optimizers PSO GWO` |
+| `--no-seed-batch` | Run the seeds of an optimizer one after another instead of side by side ([Batching](#batching-seeds-share-each-gpu-pass)) |
 | `--allow-any-branch` | Run from a branch other than `main` |
 
 It runs from `main` with a CUDA build of PyTorch and refuses to start on another branch unless given `--allow-any-branch`. It is resumable: a seed whose `runs.csv` row, convergence curve and incumbents file are complete is skipped, so it can be stopped (Ctrl+C) and started again. A row, baseline or validation written by older code (a different `benchmark_version`) is never reused: it is run again. A lock file (`results/<scenario>/.main.lock`) stops two runs from sharing the GPU. Everything printed goes to `results/<scenario>/main.log`, and every session is recorded in `results/<scenario>/main_manifest.json` (settings, versions, GPU, git commit, each dataset's `THETA0`, timings, checks).
@@ -67,7 +69,11 @@ It first prepares the datasets: a source missing from `processed_data/` is proce
 
 Then it writes `results/<scenario>/summary/`: one table over all datasets, the best values, the significance, fixed-k convergence and parameter-spread tables, a convergence figure and an accuracy-vs-convergence figure, one panel per dataset; the maps (`plot_maps.py`); for `outages`, the per-section metrics and figure (`plot_sections.py`); and last the [out-of-sample check](#out-of-sample-check) (`held_out.py`, on the CPU reference; for `rig`, each car's θ on the other two cars).
 
-**Time.** Version 1 (5 seeds) took 9.75 h on an RTX 4060 Laptop GPU for GA, PSO, DE and GWO, and 3.85 h for BO on an RTX 3050 Laptop GPU. Running several processes on one GPU gives no speedup (measured on the RTX 3050: two processes take twice as long per batch). Version 2 (10 seeds, every optimizer on the RTX 3050): about 36 min per optimizer and seed for the three datasets (ETH 2.5 min, each iNav-WHU drive 16–18 min), so about 31 h for the search and about 30 min for the out-of-sample check, about 32 h in all. Scenario `rig`: `--plan` estimates about 7.5 h. Leave the machine idle: the wall-clock times are part of the results (`t_total`).
+**Time.** Version 1 (5 seeds) took 9.75 h on an RTX 4060 Laptop GPU for GA, PSO, DE and GWO, and 3.85 h for BO on an RTX 3050 Laptop GPU. Running several processes on one GPU gives no speedup (measured on the RTX 3050: two processes take twice as long per batch). Version 2 (10 seeds, every optimizer on the RTX 3050): about 36 min per optimizer and seed for the three datasets (ETH 2.5 min, each iNav-WHU drive 16–18 min), so about 31 h for the search and about 30 min for the out-of-sample check, about 32 h in all. Leave the machine idle: the wall-clock times are part of the results (`t_total`).
+
+**Batching: seeds share each GPU pass.** One pass of the batched EKF costs nearly the same for 100 candidates as for several hundred, because at 100 the GPU mostly waits on the per-step launches. Measured on an RTX 4060 Laptop GPU (100 s of `rig/carB`): 2.9 µs per candidate and EKF step at 100 candidates, 1.9 at 200, 1.25 at 500 and 1.08 at 1,000. So `main.py` runs the 10 seeds of an optimizer side by side (`ekf.gpu.SeedBatch`): each seed keeps its own tracker, random stream and files, and their populations are scored together, 10 × 100 = 1,000 candidates per pass. Only one seed's own code runs at a time, so a seed's results are the ones it gets alone (checked: identical convergence histories for GA, PSO, DE, GWO and BO, side by side and one at a time). The GPU evaluator keeps only the positions it needs for the errors (about 2 per truth sample instead of one per IMU step), so 1,000 candidates fit in the 8 GB of a laptop GPU even on the iNav-WHU drives. `runs.csv` records `seeds_batched`; with seeds side by side `t_total` and `t_objective` are the times of the shared passes, not of one seed alone. `--plan` estimates the default scenario at about 11 h with batching and 29 h without (5 optimizers × 10 seeds × 1,000 evaluations on 5 datasets, RTX 4060 Laptop).
+
+**Why ETH is left out.** ETH is a slow flight (1.87 km in 45 min), so 76.2 m of travel without GPS lasts 65–130 s, and its 10 Hz IMU cannot bridge that. Moving the outage was tried, on the filterpy reference with `THETA0` and the five version-1 best θ, at 21 positions from 55 % to 95 % of the path: the error at the end of the outage is hundreds of metres to tens of kilometres at every one of them, not only at the 75 % turn. The 50 m that the best version-1 run reached at 75 % was luck: the same θ gives 2.2 km when only the earlier noisy sections are removed. Shortening the outage brings the error down roughly with its square (at 10 s, about 50–140 m with the tuned θ), but no placement makes a 76.2 m outage meaningful there. The `outages` scenario still has ETH, for the version-1 results.
 
 ## Per-dataset THETA0
 
@@ -129,7 +135,7 @@ so a filter whose mean NIS equals the number of GPS channels used (dof: 6 on ETH
 ## Scenario `rig`: our own car drives
 
 ```bash
-python main.py --scenario rig       # --plan estimates 7.5 h on the GPU (5 optimizers x 10 seeds)
+python main.py --scenario rig       # the car drives alone; they are also in the default scenario "benchmark"
 ```
 
 Three drives of our own sensor rig in a car, recorded on 5 December 2026 with `laptop_logger`. Each has a 100 Hz IMU with no magnetometer, and GNSS position, speed and course every 2 s. There is no reference system, so the ground truth is traced from the map.
@@ -157,7 +163,7 @@ Raw GPS against that truth (`n` fixes, horizontal error at each fix):
 | `rig/carB` | 4.18 km, 450 s | 224 | 5.33 m | 3.55 m | 10.2 m | 13.5 m | 1.62 / 5.08 m | 65 % / 94 % |
 | `rig/carC` | 3.74 km, 414 s | 206 | 6.78 m | 5.09 m | 12.5 m | 20.1 m | 2.44 / 6.33 m | 50 % / 86 % |
 
-**Settings.** The optimizer score is as in `outages` (w = 1, dof = 5). The plausibility rule is on with `max_speed_ms` = 35 m/s (`MAX_SPEED` in `main.py`): the cars reach 24 m/s, and at 6 m/s the rule rejects almost every fix. `THETA0` comes from the first 10 s of IMU data, as for any non-ETH source. carA is already moving then, so its `q_acc` and `q_gyro` start high; the ± 4 decade bounds still cover the other cars' values. The receivers report no σ, so R starts at the ETH values. The GPS gives altitude and horizontal velocity, so all 7 parameters are searched. There is no degraded copy to redraw, so the [out-of-sample check](#out-of-sample-check) scores each car's tuned θ on the other two cars (same rig, different routes) and ranks the optimizers on that.
+**Settings.** The optimizer score is as in `outages` (w = 1, dof = 5). The plausibility rule is on with `max_speed_ms` = 35 m/s (`ekf.data.MAX_SPEED_MS`, set by `ekf.load_data` for each dataset): the cars reach 24 m/s, and at 6 m/s the rule rejects almost every fix. `THETA0` comes from the first 10 s of IMU data, as for any non-ETH source. carA is already moving then, so its `q_acc` and `q_gyro` start high; the ± 4 decade bounds still cover the other cars' values. The receivers report no σ, so R starts at the ETH values. The GPS gives altitude and horizontal velocity, so all 7 parameters are searched. There is no degraded copy to redraw, so the [out-of-sample check](#out-of-sample-check) scores each car's tuned θ on the other two cars (same rig, different routes) and ranks the optimizers on that.
 
 | Dataset | `log_q_acc` | `log_q_gyro` | `log_q_ba` | `log_q_bg` | `log_r_xy` | `log_r_z` | `log_r_vel` |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -845,7 +851,7 @@ Before every update the filter asks whether the fix is physically possible, with
 
 $$\lVert z_{en} - \hat p_{en}(t_a) \rVert \;>\; d_{\text{gps}} + v_{\max}\,(t - t_a) \quad\Rightarrow\quad \text{discard the fix}$$
 
-$t_a$ is the time of the last accepted fix and $\hat p_{en}(t_a)$ the filter's horizontal position right after it. A discarded fix changes nothing: the filter keeps its IMU prediction, as in an outage, and the fix counts in `n_rejected` (`n_gate_rejected` in `runs.csv`). ETH and iNav-WHU are walking-speed platforms (top speed 2.0–5.0 m/s in the ground truth), so `max_speed_ms` $v_{\max}$ = 6 m/s in `outages`; the `rig` cars use 35 m/s (`MAX_SPEED` in `main.py`, recorded as `max_speed_ms` in `runs.csv`). `plausible_m` $d_{\text{gps}}$ = 25 m allows for normal GPS error and the filter's own error: ETH's raw fixes are off by up to 24.6 m, iNav-WHU's by up to 2.1 m, so the rule leaves raw GPS alone and catches only fixes that jump further than the platform could move. The allowance grows while fixes are being discarded, so a run of rejections ends by itself: after an outage, or ETH's kilometre drift, the next fix within reach is accepted and the filter snaps back. There is no lockout.
+$t_a$ is the time of the last accepted fix and $\hat p_{en}(t_a)$ the filter's horizontal position right after it. A discarded fix changes nothing: the filter keeps its IMU prediction, as in an outage, and the fix counts in `n_rejected` (`n_gate_rejected` in `runs.csv`). ETH and iNav-WHU are walking-speed platforms (top speed 2.0–5.0 m/s in the ground truth), so `max_speed_ms` $v_{\max}$ = 6 m/s for them; the `rig` cars use 35 m/s. `ekf.load_data` sets it for each dataset it loads (`ekf.data.MAX_SPEED_MS`), so a scenario can mix the two, and `runs.csv` records it (`max_speed_ms`). `plausible_m` $d_{\text{gps}}$ = 25 m allows for normal GPS error and the filter's own error: ETH's raw fixes are off by up to 24.6 m, iNav-WHU's by up to 2.1 m, so the rule leaves raw GPS alone and catches only fixes that jump further than the platform could move. The allowance grows while fixes are being discarded, so a run of rejections ends by itself: after an outage, or ETH's kilometre drift, the next fix within reach is accepted and the filter snaps back. There is no lockout.
 
 **Measured on the `outages` datasets** (`THETA0` and 199 random candidates on the GPU, rule off / on with `plausible_m` = 25, 15 and 10 m):
 

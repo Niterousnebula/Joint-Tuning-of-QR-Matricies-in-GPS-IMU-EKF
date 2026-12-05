@@ -1,8 +1,8 @@
 """Out-of-sample check: every tuned theta scored on data it was not tuned on (main.py runs it last).
 
-    python held_out.py                      # every dataset of the outages scenario
+    python held_out.py                      # every dataset of main.py's default scenario (benchmark)
     python held_out.py --datasets inavwhu/street00_outages_s0
-    python held_out.py --scenario rig       # our own car drives
+    python held_out.py --scenario rig       # our own car drives only
 
 The optimizers tune on one recording with one draw of the degraded-section noise (seed 0), and their
 results were reported on that same data. Here the final theta of every seed of every optimizer, and the
@@ -256,7 +256,7 @@ def main(datasets, root, optimizers=OPTIMIZERS, workers=None, force=False):
 if __name__ == "__main__":
     import main as runner
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--scenario", default="outages", choices=list(runner.SCENARIOS))
+    p.add_argument("--scenario", default=runner.SCENARIO, choices=list(runner.SCENARIOS))
     p.add_argument("--datasets", nargs="+", help="default: the scenario's datasets")
     p.add_argument("--root", help="default: results/<scenario>")
     p.add_argument("--workers", type=int)
@@ -264,6 +264,5 @@ if __name__ == "__main__":
     a = p.parse_args()
     ekf.tuning.OBJECTIVE["nis_weight"] = runner.NIS_WEIGHT[a.scenario]
     ekf.filter.OPTIONS["plausibility"] = runner.PLAUSIBILITY[a.scenario]
-    ekf.filter.OPTIONS["max_speed_ms"] = runner.MAX_SPEED[a.scenario]
     main(a.datasets or runner.SCENARIOS[a.scenario], a.root or str(runner.results_root(a.scenario)),
          workers=a.workers, force=a.force)

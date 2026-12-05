@@ -17,6 +17,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .filter import OPTIONS
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROCESSED_DIR = REPO_ROOT / "processed_data"
 DEFAULT_DATASET = "eth"
@@ -100,7 +102,21 @@ def load_data(dataset=DEFAULT_DATASET, processed_dir=PROCESSED_DIR, allow_unread
     from .tuning import set_search_space          # here, not at the top: tuning imports this module
     data["theta0"] = dataset_theta0(data, gps, meta)
     set_search_space(data["theta0"])
+    OPTIONS["max_speed_ms"] = max_speed(dataset)
     return data
+
+
+# Top speed of each platform, for the GPS plausibility rule (ekf.filter.OPTIONS["max_speed_ms"]); load_data
+# sets it for the dataset it loads, like THETA0 and the bounds. ETH and iNav-WHU are walking-speed platforms
+# (2-5 m/s in the ground truth); our rig's drives are cars (up to 24 m/s in the GPS), and at 6 m/s the rule
+# would reject almost every fix and the filter diverges.
+MAX_SPEED_MS = {"rig": 35.0}
+DEFAULT_MAX_SPEED_MS = 6.0
+
+
+def max_speed(dataset):
+    """Top speed in m/s of the platform a dataset id comes from (its first path component)."""
+    return MAX_SPEED_MS.get(str(dataset).split("/")[0], DEFAULT_MAX_SPEED_MS)
 
 
 STATIC_WINDOW_S = 10.0     # every ekf_ready dataset starts at rest (the pipeline checks it)

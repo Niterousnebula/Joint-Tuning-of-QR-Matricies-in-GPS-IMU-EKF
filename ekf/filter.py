@@ -43,8 +43,9 @@ OPTIONS = {
     # since (max_speed_ms x elapsed time) plus plausible_m (normal GPS error and the filter's own error)
     # is impossible, so it is discarded and the filter carries on with its IMU prediction. The allowance
     # grows with the time since the last accepted fix, so a run of rejections ends by itself (no lockout,
-    # even after an outage). Both datasets are walking-speed platforms (top speed 2.0-5.0 m/s in the
-    # ground truth); ETH's raw fixes are off by up to 24.6 m, iNav-WHU's by up to 2.1 m.
+    # even after an outage). ETH and iNav-WHU are walking-speed platforms (top speed 2.0-5.0 m/s in the
+    # ground truth); ETH's raw fixes are off by up to 24.6 m, iNav-WHU's by up to 2.1 m. ekf.load_data sets
+    # max_speed_ms for the dataset it loads (ekf.data.MAX_SPEED_MS: 35 m/s for our rig's car drives).
     "plausibility": True,
     "max_speed_ms": 6.0,
     "plausible_m": 25.0,
