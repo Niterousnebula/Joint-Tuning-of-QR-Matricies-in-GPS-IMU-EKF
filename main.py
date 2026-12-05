@@ -6,14 +6,17 @@ tables and graphs.
     python main.py --plots-only    # rebuild tables and figures from results/<scenario>/
     python main.py --smoke         # tiny budget into results_smoke/<scenario>/, checks the pipeline
 
-Scenarios (SCENARIOS below), each on eth, inavwhu/playground00 and inavwhu/street00, results in
-results/<scenario>/:
-    outages   (default) the raw GPS, except three sections of 250 ft (76.2 m) of travel at 25, 50 and
-              75 % of the path: about 5 m added error, about 15 m, and a complete outage. Also writes
+Scenarios (SCENARIOS below), results in results/<scenario>/:
+    outages   (default) eth, inavwhu/playground00 and inavwhu/street00 with the raw GPS, except three
+              sections of 250 ft (76.2 m) of travel at 25, 50 and 75 % of the path: about 5 m added
+              error, about 15 m, and a complete outage. Also writes
               sections.md/png (plot_sections.py): how each filter behaves in those sections.
+    rig       our own car drives carA, carB and carC (raw_data/rig/): raw GPS at 0.5 Hz, 100 Hz IMU,
+              truth = the centre line of the OpenStreetMap road followed (data_pipeline/osm_truth.py).
+              python main.py --scenario rig
 Optimizer score (NIS_WEIGHT): accuracy and consistency together, score = RMSE_h * (1 + |log10(mean
 NIS / dof)|) (ekf.tuning.objective_value). GPS plausibility rule (PLAUSIBILITY): discard any fix the
-platform could not have reached (ekf.filter.OPTIONS).
+platform could not have reached at MAX_SPEED (ekf.filter.OPTIONS).
 Preparing the datasets processes raw_data/ if needed and writes the degraded copies
 (make_noisy_gps.py); both are skipped when the files exist. Optimizers, one after another so the GPU
 serves one at a time: GA, PSO, DE, GWO, each with its own config (population 100, 1,000
@@ -57,16 +60,22 @@ from make_noisy_gps import SECTION_M, SECTIONS, make_sections, sections_id
 
 SOURCES = ["eth", "inavwhu/playground00", "inavwhu/street00"]
 # Scenario outages: raw GPS with the make_noisy_gps.SECTIONS degraded (5 m, 15 m, outage), seed 0.
+# Scenario rig: our own car drives (raw_data/rig/, data_pipeline/adapters/rig.py), raw GPS, truth = the
+# centre line of the OpenStreetMap road followed (data_pipeline/osm_truth.py).
 SCENARIOS = {
     "outages": [sections_id(source) for source in SOURCES],
+    "rig": ["rig/carA", "rig/carB", "rig/carC"],
 }
 SCENARIO = "outages"
 DATASETS = SCENARIOS[SCENARIO]
 # Weight of NIS consistency in the objective per scenario (ekf.tuning.OBJECTIVE): 0 = RMSE_h alone.
-NIS_WEIGHT = {"outages": 1.0}
+NIS_WEIGHT = {"outages": 1.0, "rig": 1.0}
 # GPS plausibility rule per scenario (ekf.filter.OPTIONS["plausibility"]: discard a fix the platform could
 # not have reached since the last accepted one).
-PLAUSIBILITY = {"outages": True}
+PLAUSIBILITY = {"outages": True, "rig": True}
+# Top speed for that rule (ekf.filter.OPTIONS["max_speed_ms"]): walking-speed platforms in outages (ETH and
+# iNav-WHU, 2-5 m/s), cars in rig (up to 24 m/s in the GPS).
+MAX_SPEED = {"outages": 6.0, "rig": 35.0}
 OPTIMIZERS = ["GA", "PSO", "DE", "GWO"]
 LIVE_LOGS = {"PSO": "pso_log.csv", "DE": "de_log.csv", "GWO": "gwo_log.csv"}   # GA keeps no live log
 SMOKE = {"population_size": 4, "max_evals": 8, "seeds": (1,), "validate": 4}
@@ -319,6 +328,7 @@ def main():
     a.datasets = a.datasets or SCENARIOS[a.scenario]
     ekf.tuning.OBJECTIVE["nis_weight"] = NIS_WEIGHT[a.scenario]
     ekf.filter.OPTIONS["plausibility"] = PLAUSIBILITY[a.scenario]
+    ekf.filter.OPTIONS["max_speed_ms"] = MAX_SPEED[a.scenario]
 
     if not a.smoke:
         check_configs()

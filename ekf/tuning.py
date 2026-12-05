@@ -416,6 +416,7 @@ def run_summary(data, tracker, optimizer, seed, rmse_gps=None, rmse_baseline=Non
            # which filter behaviour produced the row (ekf.filter.OPTIONS)
            "gate_enabled": bool(OPTIONS["gate"]), "init_heading": bool(OPTIONS["init_heading"]),
            "plausibility": bool(OPTIONS["plausibility"]),
+           "max_speed_ms": float(OPTIONS["max_speed_ms"]),
            "n_gate_rejected": result["n_rejected"]}
     if rmse_baseline is not None:
         row["delta_vs_baseline"] = result["rmse_h"] - rmse_baseline

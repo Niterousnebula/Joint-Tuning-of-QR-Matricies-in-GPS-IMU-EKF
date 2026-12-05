@@ -22,7 +22,7 @@ The experiment evaluates the ability of the optimization algorithms to identify 
 |---|---|
 | `main` | Everything needed to run the benchmark: the data (`data/`, `raw_data/`, `processed_data/`), the data pipeline, the EKF and fitness (`ekf/`), the four optimizers and their configs, `main.py`, the plotting scripts, this README and the results |
 | `ga`, `pso`, `de`, `gwo`, `hisa` | One optimizer each: its code and its config file only |
-| `data` | The datasets (`data/`, `raw_data/`, `processed_data/` for ETH and iNav-WHU) and the data pipeline only |
+| `data` | The datasets (`data/`, `raw_data/`, `processed_data/` for ETH, iNav-WHU and our rig's car drives) and the data pipeline only |
 | `results` | The graphs and per-run files from `main.py` only |
 
 Shared code (filter, fitness, pipeline) changes on `main`. An optimizer is edited on `main` and copied to its branch, so the two stay identical.
@@ -40,6 +40,7 @@ A scenario is a set of datasets with its own results folder, `results/<scenario>
 | Scenario | GPS | Results |
 |---|---|---|
 | `outages` (default) | Raw GPS, except three sections of 250 ft (76.2 m) of travel: about 5 m added error, about 15 m, and a complete outage ([below](#scenario-outages-raw-gps-with-degraded-sections)) | `results/outages/`, [Results](#results) |
+| `rig` | Our own car drives `rig/carA`, `rig/carB`, `rig/carC`, raw GPS; truth = the centre line of the OpenStreetMap road followed ([below](#scenario-rig-our-own-car-drives)) | `results/rig/` (not run yet) |
 
 | Option | Does |
 |---|---|
@@ -113,6 +114,45 @@ so a filter whose mean NIS equals the number of GPS channels used (dof: 6 on ETH
 
 **Before tuning.** At `THETA0` the outage costs very different amounts on the two sensors. The iNav-WHU ADIS16465 (200 Hz) drifts to 62 m (`playground00`) and 21 m (`street00`) by the end of its 54–61 s outage. ETH's IMU (10 Hz) drifts to 7.4 km in 82 s, so ETH's whole-drive RMSE_h at `THETA0` is 611 m, against 5.4 and 3.0 m on iNav-WHU. ETH's tuning will therefore be mostly about the outage drift; its RMSE_h outside the sections (3.9 m at `THETA0`) is in the section tables. With the drift this large the GPU still matches filterpy to 10⁻¹¹ m (`THETA0` and 5 random candidates).
 
+## Scenario `rig`: our own car drives
+
+```bash
+python main.py --scenario rig       # --plan estimates 1.5 h on the GPU
+```
+
+Three drives of our own sensor rig in a car, recorded on 5 December 2026 with `laptop_logger`. Each has a 100 Hz IMU with no magnetometer, and GNSS position, speed and course every 2 s. There is no reference system, so the ground truth is traced from the map.
+
+**Data.** The raw recordings are in `raw_data/rig/carA…carC/`, renamed in the order they were taken (`raw_data/rig/README.md`). `python -m data_pipeline --select rig/carA` writes `processed_data/rig/carA/` (adapter `data_pipeline/adapters/rig.py`), which does the following:
+- puts every sample on the sensor board's clock, which agrees with the laptop's within about 10 ppm;
+- shifts that clock onto GPS time using the fastest 5 % of the GGA arrival delays, so each fix is timed by its own UTC stamp;
+- converts the gyro from °/s to rad/s;
+- builds GPS velocity from RMC speed and course, so the filter uses 5 channels;
+- drops fixes with no fix, HDOP above 5 or no speed (only the first fix of each drive).
+
+**Ground truth: the road centre line** (`data_pipeline/osm_truth.py`):
+1. The drivable OSM ways around the drive are fetched once and cached in `raw_data/rig/<car>/osm_roads.json`.
+2. The GPS fixes are map-matched to them with a hidden Markov model (distance, GPS course against road direction, road distance against the Doppler distance, one-way streets).
+3. The matched roads give the centre line that was followed, exactly as OSM draws it.
+4. Each fix's distance along it is fused with the Doppler distance between fixes and interpolated in time to 10 Hz.
+
+Across the road the truth comes from the map and is independent of the GPS. Along the road it follows the GPS, smoothed by the Doppler speed. Height is the smoothed GPS altitude, not a truth, so `rmse_v` and `rmse_3d` mean nothing here. `python plot_rig_truth.py` draws `processed_data/rig/<car>/truth.png`.
+
+Raw GPS against that truth (`n` fixes, horizontal error at each fix):
+
+| Drive | Distance, duration | Fixes | RMSE_h | Median | 95 % | Max | Along / across the road (RMS) | Within 5 m / 10 m |
+|---|---|---:|---:|---:|---:|---:|---|---|
+| `rig/carA` | 6.73 km, 552 s | 275 | 6.56 m | 4.11 m | 13.2 m | 27.0 m | 1.02 / 6.47 m | 64 % / 92 % |
+| `rig/carB` | 4.18 km, 450 s | 224 | 5.33 m | 3.55 m | 10.2 m | 13.5 m | 1.62 / 5.08 m | 65 % / 94 % |
+| `rig/carC` | 3.74 km, 414 s | 206 | 6.78 m | 5.09 m | 12.5 m | 20.1 m | 2.44 / 6.33 m | 50 % / 86 % |
+
+**Settings.** The optimizer score is as in `outages` (w = 1, dof = 5). The plausibility rule is on with `max_speed_ms` = 35 m/s (`MAX_SPEED` in `main.py`): the cars reach 24 m/s, and at 6 m/s the rule rejects almost every fix. `THETA0` comes from the first 10 s of IMU data, as for any non-ETH source. carA is already moving then, so its `q_acc` and `q_gyro` start high; the ± 3 decade bounds still cover the other cars' values. The receivers report no σ, so R starts at the ETH values.
+
+| Dataset | `log_q_acc` | `log_q_gyro` | `log_q_ba` | `log_q_bg` | `log_r_xy` | `log_r_z` | `log_r_vel` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `rig/carA` | −1.59 | −2.97 | −5.00 | −8.00 | 1.00 | 1.50 | 0.00 |
+| `rig/carB` | −2.34 | −3.51 | −5.00 | −8.00 | 1.00 | 1.50 | 0.00 |
+| `rig/carC` | −3.15 | −4.71 | −5.00 | −8.00 | 1.00 | 1.50 | 0.00 |
+
 ## Optimizers
 
 All four use the same budget, the same decision vector and bounds, the same fitness and the GPU backend. Settings are in each `<NAME>_config.py`.
@@ -133,7 +173,7 @@ HISA, on the `hisa` branch, searches a different decision vector (initial biases
 |---|---|
 | `data/` | The cleaned ETH Zurich flight. Do not clean it again |
 | `raw_data/` | Raw files of every other dataset (not in git, large) |
-| `data_pipeline/` | Adapters that turn `raw_data/` into one canonical format, with an `ekf_ready` verdict per dataset |
+| `data_pipeline/` | Adapters that turn `raw_data/` into one canonical format, with an `ekf_ready` verdict per dataset; `osm_truth.py` traces the rig drives' ground truth on OpenStreetMap |
 | `processed_data/` | The pipeline's output, one folder per dataset (generated, ignored by git). The EKF reads only this |
 | `ekf/data.py` | `load_data(dataset)` from `processed_data/` (a derived dataset reads IMU and truth from its source), the per-dataset `THETA0`, dataset selection, `degrade_gps`, and `perturb`/`PERTURBATIONS` for `ekf.robustness` |
 | `ekf/filter.py` | The EKF, built on `filterpy.kalman.ExtendedKalmanFilter` |
@@ -146,6 +186,7 @@ HISA, on the `hisa` branch, searches a different decision vector (initial biases
 | `make_noisy_gps.py` | Writes a derived dataset with white (and optionally Gauss-Markov) noise on its GPS, or (`--sections`) raw GPS with the three degraded sections |
 | `plot_response.py` | Tables, convergence figures and the accuracy-vs-convergence figure, from the results |
 | `plot_maps.py` | OpenStreetMap maps per dataset: ground truth, GPS, baseline EKF and each optimizer's best run (`map.png`, `map.html`) |
+| `plot_rig_truth.py` | Scenario `rig`: each drive's GPS fixes and OSM-traced truth on the map, with the GPS error along and across the road (`processed_data/rig/<car>/truth.png`) |
 | `plot_sections.py` | Scenario `outages`: each filter's error and consistency in and after each degraded GPS section (`sections.md`, `sections.png`) |
 | `run_baseline.py` | Evaluates `THETA0` through the same fitness and writes `results/baseline/` (`results/<dataset>/baseline/` for other datasets) |
 | `plot_trajectories.py` | Map of ground truth, GNSS and EKF trajectories in local ENU, with the error over time |
@@ -642,7 +683,7 @@ Every run produces a row with these values, so the comparison can be laid out as
 | `results/<scenario>/summary/` | `results_table.md`/`.csv` (all datasets), `best_values.md`/`.csv` (best seed, lowest optimizer score, per optimizer and dataset, with θ), `convergence.png`, `accuracy_vs_convergence.png`, `accuracy_vs_nis.png` |
 | `results/<scenario>/main.log`, `results/<scenario>/main_manifest.json` | Console output and per-session record |
 
-`<scenario>` is `outages`. `<dataset>` is `eth_outages_s0`, `inavwhu/playground00_outages_s0` or `inavwhu/street00_outages_s0`. The `summary/` folder of `outages` also has `sections.md`/`.csv`/`.png` over every dataset.
+`<scenario>` is `outages` or `rig`. `<dataset>` is `eth_outages_s0`, `inavwhu/playground00_outages_s0` or `inavwhu/street00_outages_s0` in `outages`, and `rig/carA`, `rig/carB` or `rig/carC` in `rig`. The `summary/` folder of `outages` also has `sections.md`/`.csv`/`.png` over every dataset.
 
 **Summary figures (one panel per dataset).** `convergence.png` shows each optimizer's median best-so-far optimizer score against evaluations, with a band from its best to its worst seed. `accuracy_vs_nis.png` shows the two measures together: final RMSE_h against mean NIS (log scale, the consistent value marked), one dot per seed, one diamond per optimizer. `accuracy_vs_convergence.png` puts final RMSE_h against evaluations to 99 % of improvement: one dot per seed, one diamond per optimizer mean, mean NIS in the legend.
 
@@ -755,7 +796,7 @@ Before every update the filter asks whether the fix is physically possible, with
 
 $$\lVert z_{en} - \hat p_{en}(t_a) \rVert \;>\; d_{\text{gps}} + v_{\max}\,(t - t_a) \quad\Rightarrow\quad \text{discard the fix}$$
 
-$t_a$ is the time of the last accepted fix and $\hat p_{en}(t_a)$ the filter's horizontal position right after it. A discarded fix changes nothing: the filter keeps its IMU prediction, as in an outage, and the fix counts in `n_rejected` (`n_gate_rejected` in `runs.csv`). Both datasets are walking-speed platforms (top speed 2.0–5.0 m/s in the ground truth), so `max_speed_ms` $v_{\max}$ = 6 m/s. `plausible_m` $d_{\text{gps}}$ = 25 m allows for normal GPS error and the filter's own error: ETH's raw fixes are off by up to 24.6 m, iNav-WHU's by up to 2.1 m, so the rule leaves raw GPS alone and catches only fixes that jump further than the platform could move. The allowance grows while fixes are being discarded, so a run of rejections ends by itself: after an outage, or ETH's kilometre drift, the next fix within reach is accepted and the filter snaps back. There is no lockout.
+$t_a$ is the time of the last accepted fix and $\hat p_{en}(t_a)$ the filter's horizontal position right after it. A discarded fix changes nothing: the filter keeps its IMU prediction, as in an outage, and the fix counts in `n_rejected` (`n_gate_rejected` in `runs.csv`). ETH and iNav-WHU are walking-speed platforms (top speed 2.0–5.0 m/s in the ground truth), so `max_speed_ms` $v_{\max}$ = 6 m/s in `outages`; the `rig` cars use 35 m/s (`MAX_SPEED` in `main.py`, recorded as `max_speed_ms` in `runs.csv`). `plausible_m` $d_{\text{gps}}$ = 25 m allows for normal GPS error and the filter's own error: ETH's raw fixes are off by up to 24.6 m, iNav-WHU's by up to 2.1 m, so the rule leaves raw GPS alone and catches only fixes that jump further than the platform could move. The allowance grows while fixes are being discarded, so a run of rejections ends by itself: after an outage, or ETH's kilometre drift, the next fix within reach is accepted and the filter snaps back. There is no lockout.
 
 **Measured on the `outages` datasets** (`THETA0` and 199 random candidates on the GPU, rule off / on with `plausible_m` = 25, 15 and 10 m):
 
