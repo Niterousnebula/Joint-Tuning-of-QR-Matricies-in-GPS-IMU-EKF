@@ -7,7 +7,7 @@ Theory and equations: BAYESIAN_OPTIMIZATION.md.
 # per seed. Each batch is one batched EKF pass on the GPU, exactly like one generation of the others.
 POPULATION_SIZE = 100       # batch size q (and the size of the initial design)
 MAX_EVALS = 1000
-SEEDS = (1, 2, 3, 4, 5)
+SEEDS = tuple(range(1, 11))   # 10 seeds; each run draws from ekf.optimizer_rng(name, seed)
 N_WORKERS = 1               # CPU backend only
 BACKEND = "gpu"             # "gpu": each batch is one batched EKF pass; "cpu": filterpy reference
 

@@ -42,9 +42,9 @@ def _append_evaluation_log(log_path, tracker, start_index, seed, iteration, cand
             writer.writerow(row)
         f.flush()
 
-def _initial_population(population_size, lower, upper, rng):
+def _initial_population(population_size, lower, upper, theta0, rng):
     population = rng.uniform(lower, upper, size=(population_size, lower.size))
-    population[0] = np.clip(ekf.THETA0, lower, upper)
+    population[0] = np.clip(theta0, lower, upper)
     return population
 
 
@@ -77,8 +77,8 @@ def run_de(tracker, seed=0, population_size=None, differential_weight=None, cros
     upper = np.asarray(tracker.upper, dtype=float)
     if lower.shape != upper.shape or lower.ndim != 1 or np.any(lower >= upper):
         raise ValueError("Invalid parameter bounds in FitnessTracker")
-    rng = np.random.default_rng(seed)
-    population = _initial_population(population_size, lower, upper, rng)
+    rng = ekf.optimizer_rng("DE", seed)
+    population = _initial_population(population_size, lower, upper, tracker.theta0, rng)
     start_index = tracker.n_evals
     costs = tracker.evaluate_many(population)
     _append_evaluation_log(log_path, tracker, start_index, seed, 0)

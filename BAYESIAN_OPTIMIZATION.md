@@ -16,7 +16,7 @@ $$
 \theta = [\log_{10} q_{acc},\ \log_{10} q_{gyro},\ \log_{10} q_{b_a},\ \log_{10} q_{b_g},\ \log_{10} r_{xy},\ \log_{10} r_z,\ \log_{10} r_{vel}] \in \Theta = [\ell, u] \subset \mathbb{R}^7
 $$
 
-The box is $\Theta = \theta_0 \pm [3,3,3,3,2,2,2]$, centred on the dataset's `THETA0`. From θ the filter builds
+The box is $\Theta = \theta_0 \pm [4,4,4,4,3,3,3]$ (± [3,3,3,3,2,2,2] in benchmark version 1), centred on the dataset's `THETA0`, restricted to the parameters that act on the dataset: all 7 on ETH, 6 on iNav-WHU (no GPS velocity, so no `log_r_vel`; `ekf.active_parameters`). BO works in that space, so its GP has one length scale per searched parameter. From θ the filter builds
 
 $$
 Q_c = \mathrm{diag}(q_{acc} I_3,\ q_{gyro} I_3,\ q_{b_a} I_3,\ q_{b_g} I_3),\qquad Q_k = G\,Q_c\,G^\top \Delta t_k,\qquad
@@ -174,11 +174,11 @@ After a point is picked its variance is 0, so its EI is 0 and it cannot be picke
 
 | | GA / PSO / DE / GWO | BO |
 |---|---|---|
-| Decision vector, bounds | 7-D log10, THETA0 ± (3, 3, 3, 3, 2, 2, 2) | same |
+| Decision vector, bounds | log10 of the active parameters (7 on ETH, 6 on iNav-WHU), THETA0 ± (4, 4, 4, 4, 3, 3, 3) | same |
 | Objective | `ekf.fitness` through `FitnessTracker` | same |
 | Budget per seed | 1,000 evaluations, 100 per GPU pass | 1,000: initial design 100 + 9 batches of 100 |
-| Seeds | 1–5 | 1–5 |
-| THETA0 in the first population | GA, DE, GWO yes; PSO no | yes |
+| Seeds | 1–10, each optimizer on its own stream (`ekf.optimizer_rng`) | same |
+| THETA0 in the first population | yes (PSO since version 2) | yes |
 | Final θ | best scored, re-scored on the CPU reference | same |
 | Compute counted | T_total includes the optimizer's own work between GPU calls | same; this includes the GP fits (about 1–30 s per batch) |
 
@@ -225,6 +225,8 @@ Outputs, as for every optimizer:
 The learned length scales say which parameters the score depends on. They are a by-product the evolutionary methods do not give.
 
 ## 14. Results
+
+> These are the results of benchmark version 1 (5 seeds, the version-1 bounds, 7 parameters everywhere, BO on a different GPU from the others). They will be replaced by the version-2 run; see [`ISSUES.md`](ISSUES.md#resolution).
 
 Full benchmark: `python main.py --optimizers BO`, scenario `outages`, seeds 1–5, 1,000 evaluations per seed, on 29–30 November 2026 (3.85 h). Every final θ was re-scored by the filterpy reference, as for the other optimizers. GA, PSO, DE and GWO are the committed results of 22 November. Full tables: `results/outages/summary/results_table.md`, `best_values.md` and `sections.md`. Lower is better throughout.
 

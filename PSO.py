@@ -5,7 +5,7 @@
     python PSO.py --seeds 0 --max-evals 40 --swarm 8   # quick check
     python PSO.py --backend cpu           # filterpy reference instead of the GPU batch
 
-Global-best PSO over the 7-D log10 decision vector inside [ekf.LOWER, ekf.UPPER].
+Global-best PSO over the dataset's active log10 parameters inside the tracker's bounds.
 Every candidate is scored by the canonical fitness through ekf.make_cost_fn, which
 enforces the evaluation budget and records the convergence curve. Results go to
 <OUTPUT_DIR>/runs.csv (one row per seed) and <OUTPUT_DIR>/convergence_seed<s>.csv.
@@ -50,8 +50,10 @@ def pso(cost_fn, rng, swarm_size=cfg.SWARM_SIZE, log=None):
     dim = lower.size
     n_iter = max(1, int(np.ceil(cost_fn.max_evals / swarm_size)))
 
-    # Initial swarm: uniform positions in the bounds, small random velocities
+    # Initial swarm: uniform positions in the bounds with THETA0 as particle 0 (as GA, DE, GWO and BO
+    # start), small random velocities
     x = lower + rng.random((swarm_size, dim)) * span
+    x[0] = cost_fn.theta0
     v = rng.uniform(-v_max, v_max, (swarm_size, dim))
     cost = cost_fn.evaluate_many(x)
     if log:
@@ -119,7 +121,7 @@ def run_experiment(max_evals=None, seeds=None, out_dir=None, population_size=Non
 
     for seed in seeds:
         print(f"\n=== PSO | seed={seed} | budget={max_evals} | backend={backend} ===", flush=True)
-        rng = np.random.default_rng(cfg.RANDOM_SEED + seed)
+        rng = ekf.optimizer_rng("PSO", seed)
         log = RunLog(Path(out_dir) / cfg.LOG_FILE, seed)
         with ekf.make_cost_fn(data, max_evals=max_evals, n_workers=n_workers, backend=backend) as cost_fn:
             best_theta, best_cost = pso(cost_fn, rng, swarm_size, log)
