@@ -135,7 +135,7 @@ Three drives of our own sensor rig in a car, recorded on 5 December 2026 with `l
 3. The matched roads give the centre line that was followed, exactly as OSM draws it.
 4. Each fix's distance along it is fused with the Doppler distance between fixes and interpolated in time to 10 Hz.
 
-Across the road the truth comes from the map and is independent of the GPS. Along the road it follows the GPS, smoothed by the Doppler speed. Height is the smoothed GPS altitude, not a truth, so `rmse_v` and `rmse_3d` mean nothing here. `python plot_rig_truth.py` draws `processed_data/rig/<car>/truth.png`.
+Across the road the truth comes from the map and is independent of the GPS. Along the road it follows the GPS, smoothed by the Doppler speed. Height is not a factor: the optimizer score uses horizontal error only, and the truth's `u` is simply the smoothed GPS altitude. `python plot_rig_truth.py` draws `processed_data/rig/<car>/truth.png`.
 
 Raw GPS against that truth (`n` fixes, horizontal error at each fix):
 
