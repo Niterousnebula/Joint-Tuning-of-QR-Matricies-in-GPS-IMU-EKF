@@ -3,7 +3,7 @@
 # 100 wolves x 10 generations = 1,000 evaluations per seed
 POPULATION_SIZE = 100
 MAX_EVALS = 1000
-SEEDS = (1, 2, 3, 4, 5)
+SEEDS = tuple(range(1, 11))   # 10 seeds; each run draws from ekf.optimizer_rng(name, seed)
 N_WORKERS = 1              # CPU backend only
 BACKEND = "gpu"            # "gpu": each generation is one batched EKF pass; "cpu": filterpy reference
 

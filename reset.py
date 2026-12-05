@@ -14,6 +14,7 @@ import json
 import shutil
 from pathlib import Path
 
+import held_out
 import main as runner
 
 ROOT = Path(__file__).resolve().parent
@@ -28,6 +29,8 @@ def targets(scenario):
     else:
         found = [ROOT / runner.results_root(scenario), ROOT / runner.results_root(scenario, smoke=True)]
         found += [ROOT / "processed_data" / ds for ds in runner.SCENARIOS[scenario]]
+        found += [ROOT / "processed_data" / ds for ds in held_out.all_targets(runner.SCENARIOS[scenario])
+                  if ds not in runner.SCENARIOS[scenario]]          # the held-out copies
     return [t for t in found if t.exists()]
 
 

@@ -8,7 +8,7 @@ truth in ENU, time rebased to the first IMU sample. A channel a source does not 
 change in this package.
 
 load_data returns one dictionary of numpy arrays: t_imu, accel, gyro, t_gps, p_gps, v_gps,
-t_true, p_true, motion, plus the dataset id.
+t_true, p_true, motion, plus the dataset id, its THETA0 and its degraded GPS sections (if any).
 """
 import json
 import sys
@@ -92,6 +92,10 @@ def load_data(dataset=DEFAULT_DATASET, processed_dir=PROCESSED_DIR, allow_unread
         "p_true": gt[["e", "n", "u"]].to_numpy(),
         "motion": gt["motion"].to_numpy() if "motion" in gt.columns else np.full(len(gt), "unknown"),
         "dataset": dataset,
+        # Degraded GPS sections written by make_noisy_gps.py --sections (empty for any other dataset):
+        # dicts with kind, t_start_s and t_end_s. Used only to report NIS inside and outside them; the
+        # filter itself is never told where they are.
+        "gps_sections": meta.get("gps_sections", {}).get("sections", []),
     }
     from .tuning import set_search_space          # here, not at the top: tuning imports this module
     data["theta0"] = dataset_theta0(data, gps, meta)

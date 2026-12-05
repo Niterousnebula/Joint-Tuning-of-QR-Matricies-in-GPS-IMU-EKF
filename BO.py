@@ -195,6 +195,7 @@ def _append_log(log_path, tracker, start, seed, batch, gp_info):
         return
     log_path = Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    # one length-scale column per parameter; a parameter the dataset does not search stays empty
     fields = ["seed", "evaluation", "batch", "candidate", "fitness", "best_so_far", "elapsed", *ekf.THETA_NAMES,
               "gp_nll", "gp_noise_var", "gp_signal_var", *[f"gp_ell_{n}" for n in ekf.THETA_NAMES], "t_surrogate"]
     header = not log_path.exists() or log_path.stat().st_size == 0
@@ -217,10 +218,10 @@ def run_bo(tracker, seed=0, population_size=None, log_path=None, verbose=True):
     if lower.shape != upper.shape or lower.ndim != 1 or np.any(lower >= upper):
         raise ValueError("Invalid parameter bounds in FitnessTracker")
     span, d = upper - lower, lower.size
-    rng = np.random.default_rng(seed)
+    rng = ekf.optimizer_rng("BO", seed)
 
-    # Initial design: THETA0 (as GA, DE and GWO) and a Latin hypercube of q - 1 points
-    U = np.vstack([np.clip((ekf.THETA0 - lower) / span, 0.0, 1.0),
+    # Initial design: THETA0 (as GA, PSO, DE and GWO) and a Latin hypercube of q - 1 points
+    U = np.vstack([np.clip((tracker.theta0 - lower) / span, 0.0, 1.0),
                    qmc.LatinHypercube(d, seed=rng).random(q - 1)])
     start = tracker.n_evals
     costs = tracker.evaluate_many(lower + U * span)
@@ -248,7 +249,7 @@ def run_bo(tracker, seed=0, population_size=None, log_path=None, verbose=True):
         U = np.vstack([U, U_next[:len(new)]])
         costs = np.r_[costs, new]
         info = {"gp_nll": gp.nll, "gp_noise_var": gp.sn2, "gp_signal_var": gp.sf2, "t_surrogate": t_sur,
-                **{f"gp_ell_{n}": v for n, v in zip(ekf.THETA_NAMES, gp.ell)}}
+                **{f"gp_ell_{n}": v for n, v in zip(tracker.names, gp.ell)}}
         _append_log(log_path, tracker, start, seed, batch, info)
         if verbose:
             print(f"seed {seed}  batch {batch:2d}  k {tracker.n_evals:5d}  best score {tracker.best_cost:.4f}  "

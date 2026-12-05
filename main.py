@@ -15,24 +15,30 @@ Optimizer score (NIS_WEIGHT): accuracy and consistency together, score = RMSE_h 
 NIS / dof)|) (ekf.tuning.objective_value). GPS plausibility rule (PLAUSIBILITY): discard any fix the
 platform could not have reached (ekf.filter.OPTIONS).
 Preparing the datasets processes raw_data/ if needed and writes the degraded copies
-(make_noisy_gps.py); both are skipped when the files exist. Optimizers, one after another so the GPU
-serves one at a time: GA, PSO, DE, GWO and BO, each with its own config (population 100, 1,000
-evaluations per seed, seeds 1-5, BACKEND = "gpu"). Per dataset:
+(make_noisy_gps.py): the tuning copy (noise seed 0) and the held-out copies (seeds held_out.HELD_OUT_SEEDS);
+both steps are skipped when the files exist. Optimizers, one after another so the GPU serves one at a
+time: GA, PSO, DE, GWO and BO, each with its own config (population 100, 1,000 evaluations per seed,
+seeds 1-10, BACKEND = "gpu"), each run on its own random stream (ekf.optimizer_rng). Per dataset:
 
     1. validation   the first candidates GA scores for seed 1 are scored again by the filterpy
-                    reference on the CPU; the run stops if any difference (score, RMSE, NIS) exceeds the tolerance
+                    reference on the CPU; the run stops if any difference (score, RMSE, NIS) exceeds the
+                    tolerance. Candidates that filterpy itself scores differently when started 1e-9 m away
+                    (numerically chaotic) are reported and left out; at least half must be checked.
     2. baseline     THETA0 through the same fitness
     3. GA, PSO, DE, GWO, BO: every seed, then the accounting check (n_evals = n_objective_evals =
-                    convergence rows = MAX_EVALS) and the mean NIS of every incumbent on the
-                    GPU (ekf.response), kept as data
+                    convergence rows = MAX_EVALS), a warning if a best theta scores differently in the
+                    search and in filterpy, and the mean NIS of every incumbent on the GPU
+                    (ekf.response), kept as data
     4. the dataset's table and convergence figure
 
-and finally results/summary/: the table over all datasets and the summary figures (one panel per
-dataset): convergence, and accuracy against convergence speed; and an OpenStreetMap map per dataset
-(plot_maps.py) with the ground truth, the GPS, the baseline EKF and each optimizer's best run.
+and finally results/summary/: the table over all datasets, the significance, fixed-k convergence and
+parameter-spread tables and the summary figures (one panel per dataset); an OpenStreetMap map per dataset
+(plot_maps.py); the per-section metrics (plot_sections.py); and the out-of-sample check (held_out.py):
+every tuned theta scored by the CPU reference on new noise draws and on the other iNav-WHU drive.
 
-Resumable: a seed whose runs.csv row, convergence curve and incumbents file are complete is
-skipped, so the command can be stopped and started again. Every session is appended to
+Resumable: a seed whose runs.csv row, convergence curve and incumbents file are complete and carry
+the current ekf.BENCHMARK_VERSION is skipped, so the command can be stopped and started again;
+results written by older code are re-run, never reused. Every session is appended to
 results/<scenario>/main_manifest.json and everything printed goes to results/<scenario>/main.log.
 """
 import argparse
@@ -50,6 +56,7 @@ import numpy as np
 import pandas as pd
 
 import ekf
+import held_out
 import plot_maps
 import plot_response
 import plot_sections
@@ -69,8 +76,8 @@ NIS_WEIGHT = {"outages": 1.0}
 PLAUSIBILITY = {"outages": True}
 OPTIMIZERS = ["GA", "PSO", "DE", "GWO", "BO"]
 LIVE_LOGS = {"PSO": "pso_log.csv", "DE": "de_log.csv", "GWO": "gwo_log.csv", "BO": "bo_log.csv"}   # GA keeps no live log
-SMOKE = {"population_size": 4, "max_evals": 8, "seeds": (1,), "validate": 4}
-STEP_SECONDS = 1.75e-6     # GPU s per candidate per EKF step at population 200 (RTX 4060, ETH: 0.071 s / 40,576 steps)
+SMOKE = {"population_size": 4, "max_evals": 8, "seeds": (1, 2), "validate": 4}
+STEP_SECONDS = 3.6e-6      # GPU s per candidate per EKF step at population 100 (RTX 3050 Laptop, ETH: 0.147 s / 40,576 steps)
 
 
 # ---------------------------------------------------------------------------
@@ -139,16 +146,19 @@ def _meta(dataset):
 
 
 def prepare(datasets):
-    """Make sure every dataset is processed: raw_data/ -> processed_data/, then the degraded copy.
+    """Make sure every dataset is processed: raw_data/ -> processed_data/, then the degraded copies.
 
+    For each source in the scenario: the tuning copy (noise seed 0) and the held-out copies
+    (held_out.HELD_OUT_SEEDS), all with the same sections; only the noise in the noisy sections differs.
     A copy is written again when its recorded settings differ from the ones here (the folder name does
     not show them all). Making a copy processes its source from raw_data/ first if needed."""
     for source in SOURCES:
         if sections_id(source) in datasets:
-            got = _meta(sections_id(source)).get("gps_sections", {})
-            have = [{k: s.get(k) for k in want} for s, want in zip(got.get("sections", []), SECTIONS)]
-            if (got.get("length_m"), got.get("seed"), have) != (SECTION_M, 0, list(SECTIONS)):
-                make_sections(source)
+            for seed in (0, *held_out.HELD_OUT_SEEDS):
+                got = _meta(sections_id(source, seed)).get("gps_sections", {})
+                have = [{k: s.get(k) for k in want} for s, want in zip(got.get("sections", []), SECTIONS)]
+                if (got.get("length_m"), got.get("seed"), have) != (SECTION_M, seed, list(SECTIONS)):
+                    make_sections(source, seed=seed)
     for ds in datasets:
         if not (ekf.PROCESSED_DIR / ds / "meta.json").is_file():
             ekf.load_data(ds)                           # a clean dataset: processed from raw_data/
@@ -159,6 +169,12 @@ def dataset_steps(dataset):
     folder = ekf.PROCESSED_DIR / dataset
     meta = json.loads((folder / "meta.json").read_text())
     return int(meta["imu_samples"]) - 1, int(meta["gps_samples"]) - 1
+
+
+def current(row):
+    """A results row written by the current code (ekf.BENCHMARK_VERSION); older rows are never reused."""
+    v = row.get("benchmark_version", np.nan)
+    return not pd.isna(v) and int(v) == ekf.BENCHMARK_VERSION
 
 
 def seed_state(out, seed, max_evals, population):
@@ -172,7 +188,7 @@ def seed_state(out, seed, max_evals, population):
     if len(r) != 1:
         return "run"
     r = r.iloc[0]
-    complete = (int(r["n_evals"]) == max_evals and int(r.get("n_objective_evals", -1)) == max_evals
+    complete = (current(r) and int(r["n_evals"]) == max_evals and int(r.get("n_objective_evals", -1)) == max_evals
                 and int(r.get("population_size", -1)) == population
                 and sum(1 for _ in open(conv, encoding="utf-8")) - 1 == max_evals)
     if not complete:
@@ -198,8 +214,10 @@ def validate(data, out, population, n_candidates, n_workers):
     summary_path = out / "validation_summary.json"
     if summary_path.exists():
         summary = json.loads(summary_path.read_text())
-        if summary.get("passed"):
-            say(f"  validation: already passed (max difference of the score {summary['max_diff_fitness']:.2e})")
+        if (summary.get("passed") and summary.get("benchmark_version") == ekf.BENCHMARK_VERSION
+                and "n_checked" in summary):            # written with the shifted-start chaos test
+            say(f"  validation: already passed (largest difference {summary['max_scaled_diff']:.2e}, "
+                f"{summary['n_checked']} of {summary['n_candidates']} candidates checked)")
             return summary
     out.mkdir(parents=True, exist_ok=True)
     n = min(n_candidates, population)
@@ -214,23 +232,27 @@ def validate(data, out, population, n_candidates, n_workers):
     scaled = table["diff_tracker_vs_cpu"] / np.maximum(1.0, table["cpu_fitness"].abs())
     summary["max_diff_tracker_vs_cpu"] = float(scaled[table["stable"]].max())
     summary["passed"] = bool(summary["passed"] and summary["max_diff_tracker_vs_cpu"] <= TOL_RMSE)
-    summary.update(optimizer="GA", seed=1, generation=1)
+    summary.update(optimizer="GA", seed=1, generation=1, benchmark_version=ekf.BENCHMARK_VERSION)
     table.to_csv(out / "validation_table.csv", index=False)
     summary_path.write_text(json.dumps(summary, indent=2))
     if summary["n_unstable_excluded"]:
-        say(f"  validation: {summary['n_unstable_excluded']} numerically chaotic candidate(s) (mean NIS > "
-            f"{summary['nis_unstable']:g}) left out of the tolerance check; their |GPU - CPU| is up to "
-            f"{summary['max_diff_fitness_unstable']:.1f} m, as rounding decides them on any backend")
-    say(f"  validation: max |GPU - CPU| of the score {summary['max_diff_fitness']:.2e} -> "
-        f"{'PASSED' if summary['passed'] else 'FAILED'} (tolerance {TOL_RMSE:g}, relative above 1)")
+        say(f"  validation: {summary['n_unstable_excluded']} numerically chaotic candidate(s) left out of the "
+            f"tolerance check: started {summary['chaos_shift_m']:g} m away, filterpy itself moves their score by up "
+            f"to {summary['max_shift_scaled_diff_unstable']:.2g} (relative), as rounding decides them on any backend "
+            f"(|GPU - CPU| up to {summary['max_diff_fitness_unstable']:.3g})")
+    say(f"  validation: largest |GPU - CPU| of the score and RMSEs {summary['max_scaled_diff']:.2e} (m up to 1 m, "
+        f"relative above), {summary['n_checked']} of {summary['n_candidates']} candidates checked -> "
+        f"{'PASSED' if summary['passed'] else 'FAILED'} (tolerance {TOL_RMSE:g})")
     return summary
 
 
 def baseline(data, out):
     if (out / "runs.csv").exists():
         r = pd.read_csv(out / "runs.csv").iloc[0]
-        say(f"  baseline: already done (RMSE_h {r['rmse_h']:.4f} m, raw GPS {r['rmse_gps']:.4f} m)")
-        return {"rmse_h": float(r["rmse_h"]), "rmse_gps": float(r["rmse_gps"])}
+        if current(r):
+            say(f"  baseline: already done (RMSE_h {r['rmse_h']:.4f} m, raw GPS {r['rmse_gps']:.4f} m)")
+            return {"rmse_h": float(r["rmse_h"]), "rmse_gps": float(r["rmse_gps"])}
+        (out / "runs.csv").unlink()                     # written by older code: score it again
     rmse_gps = ekf.gps_rmse(data)
     with ekf.make_cost_fn(data, max_evals=1) as tracker:
         tracker(ekf.THETA0)
@@ -239,7 +261,8 @@ def baseline(data, out):
         row.update(delta_vs_baseline=0.0, improvement_vs_baseline_pct=0.0)
         ekf.save_run(out, row, tracker)
     say(f"  baseline: THETA0 score {row['fitness']:.4f}, RMSE_h {rmse_base:.4f} m, mean NIS {row['mean_nis']:.2f} "
-        f"(consistent: {row['nis_dof']}), raw GPS {rmse_gps:.4f} m")
+        f"(consistent: {row['nis_dof']}; degraded sections {row['mean_nis_degraded']:.2f}, rest {row['mean_nis_clean']:.2f}), "
+        f"raw GPS {rmse_gps:.4f} m last fix held ({row['rmse_gps_interp']:.4f} m interpolated)")
     return {"rmse_h": rmse_base, "rmse_gps": rmse_gps}
 
 
@@ -253,21 +276,32 @@ def run_optimizer(name, data, out, smoke):
     if to_run:
         if name in LIVE_LOGS:
             drop_log_rows(out / LIVE_LOGS[name], to_run)
+        for s in to_run:                                # an incumbents file belongs to the run it was made from
+            (out / f"incumbents_seed{s}.csv").unlink(missing_ok=True)
         module = importlib.import_module(name)
         module.run_experiment(max_evals=max_evals, seeds=tuple(to_run), out_dir=out,
                               population_size=population, n_workers=1, backend="gpu", data=data)
     t_search = time.perf_counter() - t0
 
+    from ekf.gpu import TOL_RMSE
     checks = []
     runs = pd.read_csv(out / "runs.csv")
     for s in seeds:
         r = runs[runs["seed"] == s].iloc[0]
         n_curve = sum(1 for _ in open(out / f"convergence_seed{s}.csv", encoding="utf-8")) - 1
         ok = int(r["n_evals"]) == int(r["n_objective_evals"]) == n_curve == max_evals
+        # the reported score is filterpy's; the search saw the GPU's. They differ by more than rounding only
+        # if the best theta is numerically chaotic, and then the search may have picked it on a lucky draw.
+        gap = abs(float(r["search_vs_final_diff"])) / max(1.0, abs(float(r["fitness"])))
         checks.append({"seed": s, "n_evals": int(r["n_evals"]), "n_objective_evals": int(r["n_objective_evals"]),
-                       "convergence_rows": n_curve, "ok": bool(ok)})
+                       "convergence_rows": n_curve, "ok": bool(ok),
+                       "search_vs_final_scaled": gap, "best_reproducible": bool(gap <= TOL_RMSE)})
         if not ok:
             raise SystemExit(f"{name} seed {s}: evaluation accounting failed ({checks[-1]})")
+    loose = [c["seed"] for c in checks if not c["best_reproducible"]]
+    if loose:
+        say(f"  WARNING {name}: the best theta of seed(s) {loose} scores differently on the GPU and in filterpy "
+            f"(more than {TOL_RMSE:g}, relative): it is numerically chaotic, see search_vs_final_diff in runs.csv")
 
     need = [s for s in seeds if not (out / f"incumbents_seed{s}.csv").exists()]
     t1 = time.perf_counter()
@@ -332,6 +366,7 @@ def main():
         plot_response.build_all(root, a.datasets, a.optimizers)
         plot_maps.main(a.datasets, root)
         plot_sections.main(a.datasets, root)
+        held_out.main(a.datasets, root, a.optimizers)    # scores only what held_out.csv is missing
         return
 
     branch = git("rev-parse", "--abbrev-ref", "HEAD")
@@ -400,6 +435,10 @@ def main():
         plot_response.summary(root, a.datasets, a.optimizers)
         plot_maps.main(a.datasets, root)
         plot_sections.main(a.datasets, root)
+        t_ho = time.perf_counter()
+        say("\n==================== out-of-sample check (held_out.py, CPU reference) ====================")
+        held_out.main(a.datasets, root, a.optimizers)
+        session["held_out_s"] = time.perf_counter() - t_ho
         session["finished"] = datetime.now().isoformat(timespec="seconds")
         session["wall_clock_s"] = time.perf_counter() - t_all
         save_manifest()

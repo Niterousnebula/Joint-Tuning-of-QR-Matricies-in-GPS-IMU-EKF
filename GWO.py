@@ -41,17 +41,33 @@ def _append_evaluation_log(log_path, tracker, start_index, seed, iteration, cand
             writer.writerow(row)
         f.flush()
 
-def _initial_population(population_size, lower, upper, rng):
+def _initial_population(population_size, lower, upper, theta0, rng):
     """Uniform initial pack, with the common THETA0 starting point included."""
     wolves = rng.uniform(lower, upper, size=(population_size, lower.size))
-    wolves[0] = np.clip(ekf.THETA0, lower, upper)
+    wolves[0] = np.clip(theta0, lower, upper)
     return wolves
 
 
-def _update_pack(wolves, costs, lower, upper, rng, a):
+def _update_leaders(lead_pos, lead_cost, wolves, costs):
+    """Alpha, beta and delta: the three best distinct positions found so far, best first.
+
+    Canonical GWO (Mirjalili et al., 2014) replaces a leader only when a wolf beats it, so the leaders
+    are the best positions found so far and the pack can never lose its best wolf. Until benchmark
+    version 2 they were the three best of the current pack only, with no elitism.
+    """
+    pos = wolves if lead_pos is None else np.vstack([lead_pos, wolves])
+    cost = costs if lead_cost is None else np.r_[lead_cost, costs]
+    chosen = []
+    for i in np.argsort(cost, kind="stable"):
+        if all(not np.array_equal(pos[i], pos[j]) for j in chosen):
+            chosen.append(i)
+        if len(chosen) == 3:
+            break
+    return pos[chosen].copy(), cost[chosen].copy()
+
+
+def _update_pack(wolves, leaders, lower, upper, rng, a):
     """Apply the canonical GWO encircling/hunting update from alpha, beta, delta."""
-    order = np.argsort(costs)
-    leaders = wolves[order[:3]].copy()
     updated = np.empty_like(wolves)
     for i, wolf in enumerate(wolves):
         proposals = []
@@ -80,8 +96,9 @@ def run_gwo(tracker, seed=0, population_size=None, log_path=None):
     if lower.shape != upper.shape or lower.ndim != 1 or np.any(lower >= upper):
         raise ValueError("Invalid parameter bounds in FitnessTracker")
 
-    rng = np.random.default_rng(seed)
-    wolves = _initial_population(population_size, lower, upper, rng)
+    rng = ekf.optimizer_rng("GWO", seed)
+    wolves = _initial_population(population_size, lower, upper, tracker.theta0, rng)
+    lead_pos, lead_cost = None, None
     generation = 0
     while not tracker.exhausted:
         start_index = tracker.n_evals
@@ -93,12 +110,13 @@ def run_gwo(tracker, seed=0, population_size=None, log_path=None):
             break  # final partial pack: budget is consumed exactly, no incomplete update
         if tracker.exhausted:
             break
+        lead_pos, lead_cost = _update_leaders(lead_pos, lead_cost, wolves, costs)
         generation += 1
         # Linear control parameter decreases from 2 to 0 across configured generations.
         # The evaluation budget determines a conservative generation horizon.
         max_generations = max(1, int(np.ceil(max(tracker.max_evals, population_size) / population_size)))
         a = max(0.0, 2.0 * (1.0 - generation / max_generations))
-        wolves = _update_pack(wolves, costs, lower, upper, rng, a)
+        wolves = _update_pack(wolves, lead_pos, lower, upper, rng, a)
     return tracker
 
 
