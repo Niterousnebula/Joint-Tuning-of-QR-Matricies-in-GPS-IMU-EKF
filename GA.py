@@ -46,20 +46,17 @@ def _mutate(candidate, rng, lower, upper, probability, sigma_fraction):
     return np.clip(child, lower, upper)
 
 
-def _initial_population(population_size, lower, upper, rng):
+def _initial_population(population_size, lower, upper, theta0, rng):
     """Uniform random population with THETA0 inserted as the first individual."""
     population = rng.uniform(lower, upper, size=(population_size, lower.size))
-    population[0] = np.clip(ekf.THETA0, lower, upper)
+    population[0] = np.clip(theta0, lower, upper)
     return population
 
 
-def _make_offspring(population, costs, lower, upper, rng, population_size):
-    """Create a complete next generation, preserving the best individuals."""
-    elite_count = min(int(cfg.ELITE_COUNT), population_size)
-    elite_indices = np.argsort(costs)[:elite_count]
-    next_population = [population[i].copy() for i in elite_indices]
-
-    while len(next_population) < population_size:
+def _make_children(population, costs, lower, upper, rng, n_children):
+    """n_children new individuals by tournament selection, BLX-alpha crossover and Gaussian mutation."""
+    next_population = []
+    while len(next_population) < n_children:
         parent_a = _tournament_select(
             population, costs, rng, cfg.TOURNAMENT_SIZE
         )
@@ -80,7 +77,7 @@ def _make_offspring(population, costs, lower, upper, rng, population_size):
         )
         next_population.append(np.clip(child_a, lower, upper))
 
-        if len(next_population) < population_size:
+        if len(next_population) < n_children:
             child_b = _mutate(
                 child_b, rng, lower, upper,
                 cfg.MUTATION_PROBABILITY, cfg.MUTATION_SIGMA_FRACTION
@@ -95,7 +92,10 @@ def run_ga(data, tracker, seed=0, population_size=None):
 
     The tracker is the sole evaluator. Its `evaluate_many` method enforces the
     evaluation budget, including when the final generation is only partly evaluated.
-    Returns the tracker after the run.
+    The ELITE_COUNT best individuals pass to the next generation with the scores they
+    already have (the objective is deterministic), so only the new children are scored:
+    with population 100 and 2 elites, 98 per generation, and the budget is spent on new
+    candidates only. Returns the tracker after the run.
     """
     population_size = int(
         cfg.POPULATION_SIZE if population_size is None else population_size
@@ -114,23 +114,24 @@ def run_ga(data, tracker, seed=0, population_size=None):
     if lower.shape != upper.shape or np.any(lower >= upper):
         raise ValueError("Invalid parameter bounds in FitnessTracker")
 
-    rng = np.random.default_rng(seed)
-    population = _initial_population(population_size, lower, upper, rng)
+    rng = ekf.optimizer_rng("GA", seed)
+    population = _initial_population(population_size, lower, upper, tracker.theta0, rng)
+    costs = tracker.evaluate_many(population)
+    if costs.size != population_size:
+        return tracker                     # budget ended inside the first population
 
+    elite_count = min(int(cfg.ELITE_COUNT), population_size)
     while not tracker.exhausted:
+        elite = np.argsort(costs)[:elite_count]
+        children = _make_children(population, costs, lower, upper, rng,
+                                  population_size - elite_count)
         # evaluate_many truncates the final generation to the remaining budget.
-        costs = tracker.evaluate_many(population)
-        if costs.size == 0 or tracker.exhausted:
-            break
-
-        # A partial generation means the evaluation budget ended mid-generation.
-        # Do not attempt selection from an incompletely scored population.
-        if costs.size != population_size:
-            break
-
-        population = _make_offspring(
-            population, costs, lower, upper, rng, population_size
-        )
+        child_costs = tracker.evaluate_many(children)
+        n = child_costs.size
+        population = np.vstack([population[elite], children[:n]])
+        costs = np.r_[costs[elite], child_costs]
+        if n < len(children):
+            break                          # budget ended mid-generation
 
     return tracker
 

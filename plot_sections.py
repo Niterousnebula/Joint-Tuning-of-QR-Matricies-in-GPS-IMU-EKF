@@ -8,6 +8,8 @@ about 5 m added error, about 15 m, and a complete outage. For the baseline (THET
 of every optimizer, rerun on the filterpy reference, per section:
 
     gps_rmse_h     the GPS fixes' horizontal error in the section (none in an outage)
+    gps_hold_rmse_h  what GPS alone gives in real time over the section: the last fix held at every
+                   ground-truth time (through an outage, the last fix before it), causal like the filter
     rmse_h, max_h  the filter's horizontal error in the section: RMS and largest
     end_h          the error when the section ends (in an outage: the drift on the IMU alone)
     after_rmse_h   RMS error over the AFTER_S seconds after the section
@@ -15,7 +17,8 @@ of every optimizer, rerun on the filterpy reference, per section:
                    outside every section (NaN if it never is before the next section)
     mean_nis       mean NIS of the GPS updates in the section (consistency under bad GPS; none in an outage)
 
-plus each run's RMSE_h over the whole drive and outside the sections. Writes
+plus each run's RMSE_h over the whole drive and outside the sections, next to held GPS's outside the
+sections (gps_hold_rmse_h_outside). Writes
 results/<scenario>/<dataset>/sections.csv, sections.md and sections.png (error against time around each
 section), and summary/sections.md and summary/sections.png over every dataset.
 """
@@ -70,6 +73,7 @@ def metrics(data, sections, err, t_upd, nis):
         outside &= ~((t >= s["t_start_s"]) & (t <= s["t_end_s"] + AFTER_S))
     clean = ekf.rmse(err[outside])
     fix_err = fix_errors(data["t_gps"], data["p_gps"], data)
+    hold_err = ekf.gps_errors_hold(data)
     rows = []
     for k, s in enumerate(sections):
         t0, t1 = s["t_start_s"], s["t_end_s"]
@@ -81,11 +85,12 @@ def metrics(data, sections, err, t_upd, nis):
         upd = (t_upd >= t0) & (t_upd <= t1)
         rows.append({"section": k + 1, "kind": s["kind"], "label": section_label(s),
                      "gps_rmse_h": ekf.rmse(fix_err[fixes]) if fixes.any() else np.nan,
+                     "gps_hold_rmse_h": ekf.rmse(hold_err[inside]),
                      "rmse_h": ekf.rmse(err[inside]), "max_h": float(err[inside].max()),
                      "end_h": float(err[inside][-1]), "after_rmse_h": ekf.rmse(err[after]),
                      "recover_s": float(t[back[0]] - t1) if len(back) else np.nan,
                      "mean_nis": float(nis[upd].mean()) if upd.any() else np.nan,
-                     "rmse_h_outside": clean})
+                     "rmse_h_outside": clean, "gps_hold_rmse_h_outside": ekf.rmse(hold_err[outside])})
     return rows
 
 
@@ -110,7 +115,9 @@ def markdown(table):
     lines = []
     for (ds, k), g in table.groupby(["dataset", "section"], sort=False):
         first = g.iloc[0]
-        gps = "no fixes" if np.isnan(first["gps_rmse_h"]) else f"GPS error {first['gps_rmse_h']:.2f} m"
+        gps = "no fixes" if np.isnan(first["gps_rmse_h"]) else f"GPS fix error {first['gps_rmse_h']:.2f} m"
+        gps += (f"; GPS alone in real time (last fix held) {first['gps_hold_rmse_h']:.2f} m in the section, "
+                f"{first['gps_hold_rmse_h_outside']:.2f} m outside the sections")
         lines += [f"**{ds}, section {k}: {first['label']}, {gps}**", "",
                   "| Run | RMSE_h in section (m) | Max (m) | At end (m) | Next 30 s (m) | Recovers in (s) | "
                   "Mean NIS in section | RMSE_h outside sections (m) | RMSE_h whole drive (m) |",

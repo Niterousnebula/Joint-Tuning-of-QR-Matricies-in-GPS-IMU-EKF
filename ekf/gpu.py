@@ -14,8 +14,9 @@ Every formula below mirrors `GpsImuEKF.predict_x`, filterpy's `predict` and
 small quaternion matrices are produced by constant matrices taken from the
 reference helpers themselves (see `_basis`), so they are the same functions.
 
-Results agree with the CPU reference to floating-point rounding; `compare_with_cpu`
-measures the difference for a set of candidates.
+Results agree with the CPU reference to floating-point rounding, except for numerically
+chaotic candidates, whose result rounding decides on any backend; `compare_with_cpu`
+measures the difference for a set of candidates and finds the chaotic ones.
 
 A failed candidate (diverged state or a singular innovation covariance) scores
 PENALTY, as in `tuning.evaluate`; its arithmetic keeps running inside the batch but
@@ -33,8 +34,14 @@ from .filter import (G_NAV, MAX_POSITION, N_MEAS, N_STATES, OPTIONS, d_rot_times
 DTYPE = torch.float64
 TOL_RMSE = 1e-6          # largest accepted |RMSE_gpu - RMSE_cpu|: in m up to 1 m, relative above
 TOL_NIS_REL = 1e-6       # largest accepted relative difference in mean NIS
-NIS_UNSTABLE = 1e3       # mean NIS above this: the filter is numerically chaotic, so rounding decides its
-                         # result on any backend (CPU alone moves by tens of metres for a 1e-12 change)
+CHAOS_SHIFT_M = 1e-9     # m: the reference is run again with its initial east position moved by this much.
+CHAOS_MARGIN = 0.1       # A candidate is held to the tolerance only if that moves its score (and mean NIS) by at
+                         # most CHAOS_MARGIN x the tolerance. Otherwise it is numerically chaotic: rounding decides
+                         # its result on any backend. The shift is one sample of that rounding noise and the GPU's
+                         # rounding another, a few times larger or smaller, hence the margin. Chaotic candidates are
+                         # badly tuned; their mean NIS (20 to 12,000 in the version-2 bounds) overlaps that of
+                         # well-behaved ones, so a mean-NIS threshold cannot pick them out.
+MIN_CHECKED = 0.5        # at least this share of the candidates must be non-chaotic for the check to pass
 
 
 # ---------------------------------------------------------------------------
@@ -400,11 +407,19 @@ def clear_cache():
         torch.cuda.empty_cache()
 
 
+def _scaled(diff, ref):
+    """|difference| in metres up to 1 m and relative above (badly tuned candidates err by hundreds of metres)."""
+    return np.abs(diff) / np.maximum(1.0, np.abs(ref))
+
+
 def compare_with_cpu(data, thetas, n_workers=1, device="cuda"):
     """Score the same candidates with the filterpy reference and the batched GPU EKF.
 
-    Returns (table, summary): one row per candidate with both results and their
-    absolute differences, and the largest differences with a pass/fail flag.
+    The reference also scores every candidate a second time from an initial position moved by
+    CHAOS_SHIFT_M. Candidates whose reference result then moves by more than CHAOS_MARGIN x the
+    tolerance are chaotic: they are reported but not held to the tolerance. Returns (table, summary):
+    one row per candidate with both results and their absolute differences, and the largest
+    differences with a pass/fail flag.
     """
     import pandas as pd
     from .tuning import THETA_NAMES, cpu_metrics_many
@@ -412,6 +427,7 @@ def compare_with_cpu(data, thetas, n_workers=1, device="cuda"):
     thetas = np.atleast_2d(np.asarray(thetas, dtype=float))
     t0 = time.perf_counter()
     cpu = cpu_metrics_many(data, thetas, n_workers=n_workers)
+    shifted = cpu_metrics_many(data, thetas, n_workers=n_workers, shift_m=CHAOS_SHIFT_M)
     t_cpu = time.perf_counter() - t0
     ev = GpuEvaluator(data, device=device)
     ev.evaluate(thetas)                    # first call includes graph capture
@@ -428,15 +444,27 @@ def compare_with_cpu(data, thetas, n_workers=1, device="cuda"):
         table[f"diff_{key}"] = np.where(both, np.abs(table[f"gpu_{key}"] - table[f"cpu_{key}"]), 0.0)
     table["reldiff_mean_nis"] = np.where(
         both, np.abs(table["gpu_mean_nis"] - table["cpu_mean_nis"]) / np.abs(table["cpu_mean_nis"]), 0.0)
+    # the reference against itself, started CHAOS_SHIFT_M away: how much rounding alone can move the result
+    for key in ("fitness", "rmse_h", "mean_nis", "ok"):
+        table[f"shifted_{key}"] = shifted[key]
+    both_shifted = table["cpu_ok"] & table["shifted_ok"]
+    table["shift_scaled_diff"] = np.where(
+        both_shifted, _scaled(table["shifted_fitness"] - table["cpu_fitness"], table["cpu_fitness"]), 0.0)
+    table["shift_reldiff_mean_nis"] = np.where(
+        both_shifted, np.abs(table["shifted_mean_nis"] - table["cpu_mean_nis"]) / np.abs(table["cpu_mean_nis"]), 0.0)
     # chaotic candidates are reported but not held to the tolerance; failed ones are checked by the ok flags
-    table["stable"] = ~(table["cpu_mean_nis"] > NIS_UNSTABLE)
+    table["stable"] = ((table["cpu_ok"] == table["shifted_ok"])
+                       & (table["shift_scaled_diff"] <= CHAOS_MARGIN * TOL_RMSE)
+                       & (table["shift_reldiff_mean_nis"] <= CHAOS_MARGIN * TOL_NIS_REL))
     st = table[table["stable"]]
+    ch = table[~table["stable"]]
 
     summary = {"n_candidates": len(thetas), "n_failed_cpu": int((~table["cpu_ok"]).sum()),
-               "n_unstable_excluded": int((~table["stable"]).sum()), "nis_unstable": NIS_UNSTABLE,
-               "max_diff_fitness_unstable": float(table.loc[~table["stable"], "diff_fitness"].max())
-               if (~table["stable"]).any() else 0.0,
-               "ok_flags_agree": bool((table["cpu_ok"] == table["gpu_ok"]).all()),
+               "n_unstable_excluded": int(len(ch)), "chaos_shift_m": CHAOS_SHIFT_M, "chaos_margin": CHAOS_MARGIN,
+               "max_diff_fitness_unstable": float(ch["diff_fitness"].max()) if len(ch) else 0.0,
+               "max_shift_scaled_diff_unstable": float(ch["shift_scaled_diff"].max()) if len(ch) else 0.0,
+               "max_shift_scaled_diff_stable": float(st["shift_scaled_diff"].max()) if len(st) else 0.0,
+               "ok_flags_agree": bool((st["cpu_ok"] == st["gpu_ok"]).all()),
                "max_diff_fitness": float(st["diff_fitness"].max()),
                "max_diff_rmse_h": float(st["diff_rmse_h"].max()),
                "max_diff_rmse_v": float(st["diff_rmse_v"].max()),
@@ -446,11 +474,13 @@ def compare_with_cpu(data, thetas, n_workers=1, device="cuda"):
                "t_cpu": t_cpu, "t_gpu": t_gpu, "cpu_workers": n_workers,
                "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
                "torch": torch.__version__}
-    # TOL_RMSE in metres up to 1 m, relative above: 64 m GPS noise gives errors of tens of metres
-    scaled = {k: float((st[f"diff_{k}"] / np.maximum(1.0, st[f"cpu_{k}"].abs())).max()) if len(st) else 0.0
+    # TOL_RMSE in metres up to 1 m, relative above
+    scaled = {k: float(_scaled(st[f"diff_{k}"], st[f"cpu_{k}"]).max()) if len(st) else 0.0
               for k in ("fitness", "rmse_h", "rmse_v", "rmse_3d")}
     summary["max_scaled_diff"] = max(scaled.values())
+    summary["n_checked"] = int(len(st))
     summary["passed"] = bool(summary["ok_flags_agree"]
+                             and len(st) >= MIN_CHECKED * len(table)
                              and summary["max_scaled_diff"] <= TOL_RMSE
                              and summary["max_reldiff_mean_nis"] <= TOL_NIS_REL)
     return table, summary

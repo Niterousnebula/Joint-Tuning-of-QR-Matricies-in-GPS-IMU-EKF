@@ -2,6 +2,8 @@
 
 Reviewed at commit `13ffe18` (scenario `outages`, results in `results/outages/`), 2026-11-29. Updated on 2026-11-30 with Bayesian Optimization (BO, commit `35ee02d`) as a fifth optimizer: §4 I2, I3 and I5, §5 and §6. BO was checked the same way as the other four (CPU re-score, held-out seeds, cross-drive, NIS split).
 
+> **2026-12-03:** this review describes benchmark version 1. Every issue it raised is addressed in the code (benchmark version 2); [`ISSUES.md`](ISSUES.md#resolution) lists what changed for each one and how it was checked. The checks of §5 (held-out seeds, cross-drive) and the NIS split of §4 I2 are now part of every run (`held_out.py`, `mean_nis_degraded` / `mean_nis_clean`). The numbers below stay as they were measured on version 1.
+
 ## 1. What was checked
 
 | Check | How | Outcome |

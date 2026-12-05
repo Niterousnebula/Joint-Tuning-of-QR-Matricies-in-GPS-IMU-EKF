@@ -20,7 +20,12 @@ noise realisation:
 50 % and 75 % of the path: about 5 m added error, about 15 m, and a complete outage (SECTIONS below).
 It writes processed_data/<dataset>_outages_s<seed>/, the datasets of main.py's "outages" scenario:
 
-    python make_noisy_gps.py --dataset eth --sections
+        python make_noisy_gps.py --dataset eth --sections                 # tuning copy, seed 0
+    python make_noisy_gps.py --dataset eth --sections --seed 1 2 3    # held-out copies (held_out.py)
+
+Every copy has the same sections; the seed only changes the noise in the two noisy ones. main.py writes
+the seed-0 copy and the held-out copies itself. Raw GPS RMSE values in meta.json are given both with the
+last fix held (causal, ekf.gps_rmse) and interpolated between fixes (not causal, ekf.gps_rmse_interp).
 """
 import argparse
 import json
@@ -134,8 +139,11 @@ def make_sections(dataset, sections=SECTIONS, length_m=SECTION_M, seed=0):
         "label": f"{meta.get('label', dataset)}, raw GPS with {len(sections)} degraded sections of {length_m:g} m",
         "derived_from": dataset,
         "gps_samples": int(len(gps)),
+        # raw GPS over the whole drive: last fix held (causal) and interpolated between fixes (not causal)
         "gps_sections": {"seed": seed, "length_m": length_m, "sections": out_sections,
-                         "raw_gps_rmse_h_clean_m": ekf.gps_rmse(data), "raw_gps_rmse_h_m": ekf.gps_rmse(noisy)},
+                         "raw_gps_rmse_h_clean_m": ekf.gps_rmse(data), "raw_gps_rmse_h_m": ekf.gps_rmse(noisy),
+                         "raw_gps_rmse_h_clean_interp_m": ekf.gps_rmse_interp(data),
+                         "raw_gps_rmse_h_interp_m": ekf.gps_rmse_interp(noisy)},
     })
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
     print(f"{new_id}: " + "; ".join(
