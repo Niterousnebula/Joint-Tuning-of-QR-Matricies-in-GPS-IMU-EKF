@@ -1,0 +1,13 @@
+{
+  "started_utc": "2026-12-05T12:21:02.785Z",
+  "stopped_utc": "2026-12-05T12:30:14.908Z",
+  "port": "COM6",
+  "baud": 921600,
+  "imu_rows": 55297,
+  "nmea_lines": 828,
+  "gps_fixes": 276,
+  "unreadable_lines": 0,
+  "board_restarts": 0,
+  "clock_offset_ms": 1796472788740.6958,
+  "notes": "t_unix_ms = board_us/1000 + clock_offset_ms (laptop clock). board_us is the sensor board's clock."
+}
