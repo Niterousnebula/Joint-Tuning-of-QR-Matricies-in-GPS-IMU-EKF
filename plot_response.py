@@ -11,13 +11,18 @@ PSO, DE and GWO (written by ekf.save_run):
 results/<scenario>/summary/ (one panel per dataset):
     results_table.md/.csv        every dataset and optimizer in one table
     best_values.md/.csv          the best seed (lowest optimizer score) of each optimizer on each dataset, with its theta
+    significance.md              pairwise two-sided Mann-Whitney tests of the final score, Holm-corrected
+    convergence_table.md         mean best-so-far score after k = 100, 200, 300, 500 and 1,000 evaluations
+    parameter_spread.md          how far apart the parameters of equally good runs lie (identifiability)
     convergence.png              each optimizer's median best-so-far objective, band = best to worst seed
     accuracy_vs_nis.png          the two measures: RMSE_h against mean NIS, one dot per seed, a diamond
                                  per optimizer mean, the consistent NIS (= dof) marked
     accuracy_vs_convergence.png  final RMSE_h against evaluations to converge, one dot per seed,
                                  a diamond per optimizer mean, mean NIS in the legend
+The out-of-sample tables (held_out.md) come from held_out.py.
 """
 import argparse
+from itertools import combinations
 from pathlib import Path
 
 import matplotlib
@@ -26,26 +31,57 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from scipy.stats import mannwhitneyu
 
 from ekf import THETA_NAMES
 
-OPTIMIZERS = ["GA", "PSO", "DE", "GWO"]
+OPTIMIZERS = ["GA", "PSO", "DE", "GWO", "BO"]
 GROUPS = ["baseline", *OPTIMIZERS]
-COLORS = {"baseline": "#555555", "GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728"}
+COLORS = {"baseline": "#555555", "GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728", "BO": "#9467bd"}
 
 # Table columns in the fixed order: objective, accuracy, consistency, convergence, compute
 TABLE = [("fitness", "Optimizer score"),
          ("rmse_h", "Whole-flight RMSE_h (m)"),
          ("delta_vs_baseline", "vs baseline EKF (m)"),
-         ("delta_vs_gps", "vs raw GPS (m)"),
+         ("delta_vs_gps", "vs raw GPS, last-fix hold (m)"),
          ("mean_nis", "Mean NIS"),
+         ("mean_nis_degraded", "Mean NIS, degraded sections"),
+         ("mean_nis_clean", "Mean NIS, rest of the drive"),
          ("nis_consistency", "abs(log10(NIS / dof))"),
-         ("evals_to_converge", "Evals to 99 % of improvement"),
+         ("n_at_bound", "Parameters on a bound"),
+         ("evals_to_converge", "Evals to 99 % of improvement after k = 100"),
          ("evals_to_best", "Evals to best"),
          ("n_evals", "N_eval"),
          ("t_total", "T_total (s)"),
          ("t_objective_per_eval", "T_objective per eval (s)")]
 INTS = {"evals_to_converge", "evals_to_best", "n_evals"}
+FIXED_K = (100, 200, 300, 500, 1000)       # convergence_table.md
+SPREAD_WITHIN = 0.05                       # parameter_spread.md: runs within 5 % of the dataset's best score
+
+
+def mwu(a, b):
+    """Two-sided Mann-Whitney U p-value of two independent samples (exact for small samples without ties).
+
+    Values are rounded to 1e-6 first, the GPU-vs-filterpy tolerance: the GPU scores the same theta with
+    differences around 1e-12 depending on the batch it is in, and the ranks must not see those."""
+    a, b = np.round(np.asarray(a, float), 6), np.round(np.asarray(b, float), 6)
+    a, b = a[np.isfinite(a)], b[np.isfinite(b)]
+    if len(a) < 2 or len(b) < 2:
+        return float("nan")
+    return float(mannwhitneyu(a, b, alternative="two-sided").pvalue)
+
+
+def holm(pvalues):
+    """Holm-Bonferroni adjusted p-values (same order as given)."""
+    p = np.asarray(pvalues, float)
+    order = np.argsort(p)
+    m = len(p)
+    adj = np.empty(m)
+    running = 0.0
+    for rank, i in enumerate(order):
+        running = max(running, min(1.0, (m - rank) * p[i]))
+        adj[i] = running
+    return adj
 
 
 def save(fig, path):
@@ -109,7 +145,10 @@ def dataset_figures(out, dataset, optimizers=OPTIMIZERS):
     labels = dict(TABLE)
     if dof:
         labels["mean_nis"] = f"Mean NIS (expect {dof})"
-    lines = [f"Dataset `{dataset}`. Raw GPS RMSE_h {runs['rmse_gps'].iloc[0]:.3f} m.", "",
+    gps = f"Raw GPS RMSE_h {runs['rmse_gps'].iloc[0]:.3f} m (last fix held, causal)"
+    if "rmse_gps_interp" in runs:
+        gps += f"; {runs['rmse_gps_interp'].iloc[0]:.3f} m interpolated between fixes (not causal)"
+    lines = [f"Dataset `{dataset}`. {gps}.", "",
              "| Optimizer | Runs | " + " | ".join(labels[c] for c in cols) + " |",
              "|---|---:|" + "---:|" * len(cols)]
     for name, r in tab.iterrows():
@@ -230,7 +269,7 @@ def summary_tradeoff(root, datasets, optimizers, out):
         dof = int(runs["nis_dof"].iloc[0]) if "nis_dof" in runs else None
         ax.set_title(f"{ds}" + (f"  (consistent filter: NIS = {dof})" if dof else ""), fontsize=10)
         ax.set_xlabel("final RMSE_h (m)   ← better")
-        ax.set_ylabel("evaluations to 99 % of improvement   ← faster")
+        ax.set_ylabel("evaluations to 99 % of improvement after k = 100   ← faster")
         ax.grid(alpha=0.3)
         ax.legend(fontsize=8)
     fig.suptitle("Accuracy vs convergence speed: dots = seeds, diamonds = optimizer means", fontsize=11)
@@ -253,6 +292,7 @@ def summary(root, datasets, optimizers=OPTIMIZERS):
         tab, _ = table(runs)
         tab.insert(0, "dataset", ds)
         tab["rmse_gps"] = runs["rmse_gps"].iloc[0]
+        tab["rmse_gps_interp"] = runs["rmse_gps_interp"].iloc[0] if "rmse_gps_interp" in runs else np.nan
         tab["nis_dof"] = runs["nis_dof"].iloc[0] if "nis_dof" in runs else np.nan
         rows.append(tab)
         for name in optimizers:
@@ -260,40 +300,147 @@ def summary(root, datasets, optimizers=OPTIMIZERS):
             if len(r):
                 b = r.loc[r[objective(runs)[0]].idxmin()]
                 best.append({"dataset": ds, "optimizer": name, "seed": int(b["seed"]),
-                             **{c: b.get(c, np.nan) for c in ("fitness", "rmse_h", "delta_vs_gps", "mean_nis", *THETA_NAMES)}})
+                             **{c: b.get(c, np.nan) for c in ("fitness", "rmse_h", "delta_vs_gps", "mean_nis",
+                                                              "inactive_params", *THETA_NAMES)}})
     if not rows:
         print(f"{root}: nothing to summarise yet")
         return
     allt = pd.concat(rows)
     allt.to_csv(out / "results_table.csv")
-    keep = ["fitness", "rmse_h", "delta_vs_baseline", "delta_vs_gps", "mean_nis", "evals_to_converge", "t_total"]
-    lines = ["| Dataset | Method | Runs | Optimizer score | RMSE_h (m) | vs baseline (m) | vs raw GPS (m) | Mean NIS (dof) | "
-             "Evals to 99 % | T_total (s) |",
-             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    keep = ["fitness", "rmse_h", "delta_vs_baseline", "delta_vs_gps", "mean_nis", "mean_nis_degraded",
+            "mean_nis_clean", "evals_to_converge", "t_total"]
+    lines = ["| Dataset (raw GPS: hold / interpolated) | Method | Runs | Optimizer score | RMSE_h (m) | vs baseline (m) | "
+             "vs raw GPS, hold (m) | Mean NIS (dof) | NIS, degraded sections | NIS, rest | "
+             "Evals to 99 % after k = 100 | T_total (s) |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for name, r in allt.iterrows():
         cells = [fmt_cell(r.get(c), r.get(f"{c}_std"), c) for c in keep]
         if not pd.isna(r["nis_dof"]):
             cells[4] = f"{cells[4]} ({int(r['nis_dof'])})"
-        lines.append(f"| {r['dataset']} | {name} | {int(r['runs'])} | " + " | ".join(cells) + " |")
-    (out / "results_table.md").write_text("Mean ± std over seeds.\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+        ds_cell = r["dataset"] if name != "baseline" else (
+            f"{r['dataset']} ({r['rmse_gps']:.2f} / {r.get('rmse_gps_interp', np.nan):.2f} m)")
+        lines.append(f"| {ds_cell} | {name} | {int(r['runs'])} | " + " | ".join(cells) + " |")
+    note = ("Mean ± std over seeds, over the whole drive with the degraded sections included. Raw GPS 'hold' "
+            "keeps the last fix received (causal, what GPS alone gives in real time); 'interpolated' draws a "
+            "line between fixes, through the outage too, which uses future data. The optimizer score pushes the "
+            "whole-drive mean NIS to dof, so read the two NIS columns, inside and outside the degraded sections, "
+            "for consistency.\n\n")
+    (out / "results_table.md").write_text(note + "\n".join(lines) + "\n", encoding="utf-8")
     print(f"wrote {out / 'results_table.md'}")
     if best:
         b = pd.DataFrame(best)
         b.to_csv(out / "best_values.csv", index=False)
-        head = ("| Dataset | Optimizer (seed) | Optimizer score | RMSE_h (m) | vs GPS (m) | NIS | "
+        head = ("| Dataset | Optimizer (seed) | Optimizer score | RMSE_h (m) | vs GPS, hold (m) | NIS | "
                 + " | ".join(f"`{t}`" for t in THETA_NAMES) + " |")
         lines = [head, "|---|---|" + "---:|" * (4 + len(THETA_NAMES))]
         for _, r in b.iterrows():
+            inactive = set(str(r.get("inactive_params", "") or "").split(";"))
             lines.append(f"| {r['dataset']} | {r['optimizer']} ({r['seed']}) | {fmt_cell(r['fitness'], None, 'fitness')} | "
                          f"{r['rmse_h']:.3f} | {r['delta_vs_gps']:+.3f} | "
                          f"{r['mean_nis']:.2f} | "
-                         + " | ".join(f"{r[t]:.2f}" for t in THETA_NAMES) + " |")
-        (out / "best_values.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+                         + " | ".join("–" if t in inactive else f"{r[t]:.2f}" for t in THETA_NAMES) + " |")
+        (out / "best_values.md").write_text("– = not searched: the dataset has no channel it acts on.\n\n"
+                                            + "\n".join(lines) + "\n", encoding="utf-8")
         print(f"wrote {out / 'best_values.md'}")
+    significance(root, datasets, optimizers, out)
+    convergence_table(root, datasets, optimizers, out)
+    parameter_spread(root, datasets, optimizers, out)
     shown = [ds for ds in datasets if (root / ds / "baseline" / "runs.csv").exists()]
     summary_convergence(root, shown, optimizers, out)
     summary_tradeoff(root, shown, optimizers, out)
     summary_consistency(root, shown, optimizers, out)
+
+
+def significance(root, datasets, optimizers, out):
+    """Pairwise two-sided Mann-Whitney tests of the final score per dataset, Holm-corrected within a dataset.
+
+    The runs of different optimizers draw from independent random streams (ekf.optimizer_rng), so they
+    are independent samples. With n seeds per optimizer the smallest possible p is 2 / C(2n, n).
+    """
+    lines = ["Final optimizer score on the tuning draw: pairwise two-sided Mann-Whitney U tests. Each cell is "
+             "p (Holm-adjusted p over the dataset's pairs); **bold** where the adjusted p < 0.05. The sign shows "
+             "which mean is lower. Out-of-sample tests are in held_out.md.", ""]
+    for ds in datasets:
+        runs, _ = load_runs(Path(root) / ds, optimizers)
+        names = [o for o in optimizers if o in set(runs.get("optimizer", []))]
+        if len(names) < 2:
+            continue
+        score = {o: runs.loc[runs["optimizer"] == o, "fitness"].to_numpy() for o in names}
+        pairs = list(combinations(names, 2))
+        p = [mwu(score[a], score[b]) for a, b in pairs]
+        adj = dict(zip(pairs, holm(np.nan_to_num(p, nan=1.0))))
+        p = dict(zip(pairs, p))
+        n = min(len(v) for v in score.values())
+        lines += [f"**{ds}** ({n} seeds each; means: " + ", ".join(f"{o} {score[o].mean():.3f}" for o in names) + ")", "",
+                  "| | " + " | ".join(names[1:]) + " |", "|---|" + "---|" * (len(names) - 1)]
+        for i, a in enumerate(names[:-1]):
+            cells = []
+            for b in names[1:]:
+                if (a, b) not in p:
+                    cells.append("")
+                    continue
+                lower = a if score[a].mean() < score[b].mean() else b
+                text = f"{p[(a, b)]:.3f} ({adj[(a, b)]:.3f}), {lower} lower"
+                cells.append(f"**{text}**" if adj[(a, b)] < 0.05 else text)
+            lines.append(f"| {a} | " + " | ".join(cells) + " |")
+        lines.append("")
+    (out / "significance.md").write_text("\n".join(lines), encoding="utf-8")
+    print(f"wrote {out / 'significance.md'}")
+
+
+def convergence_table(root, datasets, optimizers, out):
+    """Mean ± std best-so-far score at fixed evaluation counts, and p against the lowest mean at each k."""
+    lines = ["Best-so-far optimizer score after k evaluations, mean ± std over seeds. k = 100 is the end of every "
+             "optimizer's first population. p: two-sided Mann-Whitney against the lowest mean at that k.", "",
+             "| Dataset | k | " + " | ".join(optimizers) + " |", "|---|---:|" + "---:|" * len(optimizers)]
+    for ds in datasets:
+        _, curves = load_runs(Path(root) / ds, optimizers)
+        for k in FIXED_K:
+            vals = {o: np.array([c["best_so_far"].to_numpy()[k - 1] for c in curves.get(o, {}).values() if len(c) >= k])
+                    for o in optimizers}
+            vals = {o: v for o, v in vals.items() if len(v)}
+            if not vals:
+                continue
+            best = min(vals, key=lambda o: vals[o].mean())
+            cells = []
+            for o in optimizers:
+                if o not in vals:
+                    cells.append("–")
+                    continue
+                cell = fmt_cell(vals[o].mean(), vals[o].std(ddof=1) if len(vals[o]) > 1 else None, "fitness")
+                cells.append(f"**{cell}**" if o == best else f"{cell} (p {mwu(vals[o], vals[best]):.3f})")
+            lines.append(f"| {ds} | {k:,} | " + " | ".join(cells) + " |")
+    (out / "convergence_table.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"wrote {out / 'convergence_table.md'}")
+
+
+def parameter_spread(root, datasets, optimizers, out):
+    """Identifiability: the range of each parameter over every run whose score is within SPREAD_WITHIN of the best.
+
+    A parameter whose range among equally good runs spans several decades is not determined by the data;
+    the tuned values are effective values for this drive, not sensor noise figures.
+    """
+    lines = [f"Runs of every optimizer and seed whose final score is within {SPREAD_WITHIN:.0%} of the dataset's best: "
+             "min to max of each tuned log10 parameter, and how many of those runs sit on the search bound.", "",
+             "| Dataset | Runs | " + " | ".join(f"`{t}`" for t in THETA_NAMES) + " |", "|---|---:|" + "---|" * len(THETA_NAMES)]
+    for ds in datasets:
+        runs, _ = load_runs(Path(root) / ds, optimizers)
+        if runs.empty:
+            continue
+        good = runs[runs["fitness"] <= (1 + SPREAD_WITHIN) * runs["fitness"].min()]
+        inactive = set(str(runs["inactive_params"].iloc[0] or "").split(";")) if "inactive_params" in runs else set()
+        cells = []
+        for t in THETA_NAMES:
+            if t in inactive:
+                cells.append("–")
+                continue
+            v = good[t]
+            on = good["at_bound_params"].fillna("").str.split(";").apply(lambda x: t in x).sum() \
+                if "at_bound_params" in good else 0
+            cells.append(f"{v.min():.2f} to {v.max():.2f}" + (f" ({on} on bound)" if on else ""))
+        lines.append(f"| {ds} | {len(good)} | " + " | ".join(cells) + " |")
+    (out / "parameter_spread.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"wrote {out / 'parameter_spread.md'}")
 
 
 def build_all(root="results", datasets=None, optimizers=OPTIMIZERS):

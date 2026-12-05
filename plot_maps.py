@@ -28,9 +28,9 @@ import pandas as pd
 import ekf
 from data_pipeline.geo import enu_to_latlon
 
-OPTIMIZERS = ["GA", "PSO", "DE", "GWO"]
+OPTIMIZERS = ["GA", "PSO", "DE", "GWO", "BO"]
 COLORS = {"truth": "#111111", "gps": "#7f7f7f", "baseline": "#555555",
-          "GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728"}
+          "GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728", "BO": "#9467bd"}
 SECTION_COLORS = ["#e6ab02", "#e7298a", "#7570b3"]        # degraded GPS sections, in order
 TILE_CACHE = Path(".tile_cache")
 
@@ -157,7 +157,7 @@ def draw(dataset, root):
     tx, ty = _merc(*truth)
     for ax, (name, label, xy, rm) in zip(axes.flat, runs):
         has_tiles = basemap(ax, *box)
-        ax.plot(gx, gy, ".", ms=2, color=COLORS["gps"], alpha=0.5, label=f"GPS fixes ({gps_rmse:.2f} m)", zorder=2)
+        ax.plot(gx, gy, ".", ms=2, color=COLORS["gps"], alpha=0.5, label=f"GPS fixes (last fix held: {gps_rmse:.2f} m)", zorder=2)
         ax.plot(tx, ty, color=COLORS["truth"], lw=2.2, label="ground truth", zorder=5)
         for k, sec in enumerate(sections):
             inside = (data["t_true"] >= sec["t_start_s"]) & (data["t_true"] <= sec["t_end_s"])
@@ -187,7 +187,7 @@ def draw(dataset, root):
     import plotly.graph_objects as go
     fig = go.Figure()
     fig.add_trace(go.Scattermap(lat=gps[0], lon=gps[1], mode="markers", marker=dict(size=3, color=COLORS["gps"]),
-                                name=f"GPS fixes (RMSE_h {gps_rmse:.2f} m)"))
+                                name=f"GPS fixes (RMSE_h, last fix held: {gps_rmse:.2f} m)"))
     fig.add_trace(go.Scattermap(lat=truth[0], lon=truth[1], mode="lines", line=dict(width=3, color=COLORS["truth"]),
                                 name="ground truth"))
     for name, label, xy, rm in runs:

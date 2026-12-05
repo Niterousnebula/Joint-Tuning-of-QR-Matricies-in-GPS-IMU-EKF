@@ -8,6 +8,7 @@ through `FitnessTracker`, which also counts evaluations, records the best-so-far
 times the run.
 """
 import time
+import zlib
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -15,14 +16,25 @@ import numpy as np
 import pandas as pd
 
 from .data import PERTURBATIONS, perturb
-from .filter import N_MEAS, OPTIONS, init_state, nis_dof, run_ekf
+from .filter import OPTIONS, init_state, measurement_channels, nis_dof, run_ekf
+
+# Written into every results row. main.py re-runs any seed, baseline or validation whose row carries a
+# different version, so results from older code are never mistaken for current ones.
+#   1 (no column): the November 2026 runs.
+#   2: causal GPS reference, NIS split, active parameters only, wider bounds, independent random stream
+#      per optimizer, PSO starts from THETA0, GWO keeps its best-so-far leaders, GA does not re-score its
+#      elites, convergence measured from the end of the first population.
+BENCHMARK_VERSION = 2
 
 # log10 of the continuous noise densities and GPS variances
 THETA_NAMES = ["log_q_acc", "log_q_gyro", "log_q_ba", "log_q_bg",
                "log_r_xy", "log_r_z", "log_r_vel"]
 THETA0 = np.array([0.2, -3.0, -5.0, -8.0, 1.0, 1.5, 0.0])
 THETA0_ETH = THETA0.copy()      # hand-set from the ETH sensor; ekf.load_data re-centres THETA0 per dataset
-HALF_WIDTH = np.array([3.0, 3.0, 3.0, 3.0, 2.0, 2.0, 2.0])
+# Search box: THETA0 +- 4 decades for Q and +- 3 for R. It was +- 3 / +- 2 until benchmark version 2, and
+# 31 of the 75 best theta of version 1 had an active parameter on a bound (log_q_gyro on the upper bound
+# in 7 of 25 street00 runs, log_r_xy in 6). One more decade each way.
+HALF_WIDTH = np.array([4.0, 4.0, 4.0, 4.0, 3.0, 3.0, 3.0])
 LOWER = THETA0 - HALF_WIDTH
 UPPER = THETA0 + HALF_WIDTH
 LOWER_TIGHT = THETA0 - HALF_WIDTH / 2
@@ -46,9 +58,34 @@ PENALTY = 1e6           # fitness of a run that fails; above any run that does n
 # dof) scores its RMSE_h, one whose NIS is 10x too high or too low counts as nis_weight + 1 times worse.
 # nis_weight = 0 is RMSE_h alone. main.py sets it per scenario.
 OBJECTIVE = {"nis_weight": 1.0}
-NIS_DOF = N_MEAS        # full GPS position + velocity: a consistent filter averages NIS = 6.
-                        # A dataset missing channels has fewer: use ekf.nis_dof(data)
 CONVERGENCE_FRACTION = 0.99
+
+
+def active_parameters(data):
+    """Indices into THETA_NAMES of the parameters that change the filter on this dataset.
+
+    The four Q densities and log_r_xy always act. log_r_z acts only if the GPS gives altitude and
+    log_r_vel only if it gives velocity (ekf.measurement_channels); otherwise that block of R is never
+    used, every value scores the same, and searching it only dilutes the optimizer's budget.
+    """
+    ch = set(measurement_channels(data).tolist())
+    active = [0, 1, 2, 3, 4]
+    if 2 in ch:
+        active.append(5)
+    if ch & {3, 4, 5}:
+        active.append(6)
+    return np.array(active)
+
+
+def optimizer_rng(name, seed):
+    """The random stream of one optimizer's run: independent across optimizers and seeds, reproducible.
+
+    Until benchmark version 2 GA, PSO, DE and GWO all used default_rng(seed) and so drew the same initial
+    population for a given seed, which made their results dependent (GA and DE seed 2 ended on the same
+    theta on ETH). Mixing the optimizer's name into the seed gives every run its own stream, so the runs
+    of different optimizers are independent samples and a Mann-Whitney test between them is valid.
+    """
+    return np.random.default_rng([int(seed), zlib.crc32(name.encode())])
 
 
 def theta_to_QR(theta):
@@ -101,9 +138,63 @@ def position_error(t_est, p_est, t_true, p_true):
     return rmse(horizontal_errors(t_est, p_est, t_true, p_true))
 
 
+def gps_hold(data, t):
+    """GPS position at times t as a receiver alone gives it: the last fix received at or before t.
+
+    Before the first fix there is nothing yet, and the first fix is used (the filter starts from it too).
+    """
+    t_gps = data["t_gps"]
+    idx = np.clip(np.searchsorted(t_gps, t, side="right") - 1, 0, len(t_gps) - 1)
+    return data["p_gps"][idx]
+
+
+def gps_errors_hold(data):
+    """Horizontal error of the held GPS position at every ground-truth time."""
+    p = gps_hold(data, data["t_true"])
+    return np.hypot(p[:, 0] - data["p_true"][:, 0], p[:, 1] - data["p_true"][:, 1])
+
+
 def gps_rmse(data):
-    """Raw GPS reference: whole-flight horizontal RMSE with no filter."""
+    """Raw GPS reference, causal: whole-flight horizontal RMSE of the last fix received (zero-order hold).
+
+    This is what GPS alone delivers in real time: through an outage it keeps reporting its last fix. It
+    is the reference every "vs raw GPS" comparison uses since benchmark version 2.
+    """
+    return rmse(gps_errors_hold(data))
+
+
+def gps_rmse_interp(data):
+    """Raw GPS, interpolated between fixes: the reference used until benchmark version 2.
+
+    Not causal. Across an outage it draws a straight line from the last fix before the gap to the first
+    fix after it, which uses future data and needs no IMU, so no real-time system can reach it. Kept only
+    for comparison with the earlier results.
+    """
     return position_error(data["t_gps"], data["p_gps"], data["t_true"], data["p_true"])
+
+
+def section_mask(t, sections):
+    """True where t lies inside any degraded GPS section (both ends included)."""
+    inside = np.zeros(len(t), bool)
+    for s in sections:
+        inside |= (t >= s["t_start_s"]) & (t <= s["t_end_s"])
+    return inside
+
+
+def nis_split(innovation_log, sections):
+    """Mean NIS of the GPS updates inside the degraded sections and outside them (NaN where there are none).
+
+    The optimizer score drives the whole-drive mean NIS to dof, so that mean says little about
+    consistency: a filter that is overconfident in the degraded sections and underconfident elsewhere can
+    average out. The split shows both. An outage has no updates, so only the noisy sections contribute.
+    """
+    if not len(innovation_log):
+        return float("nan"), float("nan")
+    t, nis = innovation_log[:, 0], innovation_log[:, -1]
+    inside = section_mask(t, sections)
+    degraded = float(nis[inside].mean()) if inside.any() else float("nan")
+    clean = float(nis[~inside].mean()) if (~inside).any() else float("nan")
+    return degraded, clean
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +204,8 @@ def evaluate(data, theta, bias0=None, x0=None):
     """One complete EKF run for theta, with the fitness and the secondary diagnostics.
 
     Returns a dict: fitness (J, objective_value), rmse_h (PENALTY on failure), rmse_v, rmse_3d,
-    mean_nis, ok, x_log, innovation_log and n_rejected (GPS fixes skipped by the gate).
+    mean_nis, mean_nis_degraded and mean_nis_clean (inside and outside the dataset's degraded GPS
+    sections, nis_split), ok, x_log, innovation_log and n_rejected (GPS fixes skipped by the gate).
 
     bias0 (optional, 6 values [b_a, b_g]) sets the initial bias states, which the filter
     then keeps estimating; x0 (optional) replaces the initial state from init_state.
@@ -126,8 +218,9 @@ def evaluate(data, theta, bias0=None, x0=None):
         x0 = x0.copy()
         x0[10:16] = bias0
     x_log, innovation_log, mean_nis, ok, n_rejected = run_ekf(data, Q_c, R, x0, P0)
-    out = {"ok": ok, "mean_nis": mean_nis, "x_log": x_log, "innovation_log": innovation_log,
-           "n_rejected": n_rejected,
+    nis_degraded, nis_clean = nis_split(innovation_log, data.get("gps_sections", []))
+    out = {"ok": ok, "mean_nis": mean_nis, "mean_nis_degraded": nis_degraded, "mean_nis_clean": nis_clean,
+           "x_log": x_log, "innovation_log": innovation_log, "n_rejected": n_rejected,
            "rmse_h": PENALTY, "rmse_v": np.nan, "rmse_3d": np.nan}
     if ok:
         err = position_errors(data["t_imu"][:len(x_log)], x_log, data["t_true"], data["p_true"])
@@ -148,8 +241,13 @@ def fitness(data, theta):
 METRIC_KEYS = ("rmse_h", "rmse_v", "rmse_3d", "mean_nis", "ok", "fitness")
 
 
-def _metrics(data, theta):
-    result = evaluate(data, theta)
+def _metrics(data, theta, shift_m=0.0):
+    """METRIC_KEYS for theta; shift_m moves the initial east position (the rounding-sensitivity test)."""
+    x0 = None
+    if shift_m:
+        x0 = init_state(data)[0].copy()
+        x0[0] += shift_m
+    result = evaluate(data, theta, x0=x0)
     return tuple(result[k] for k in METRIC_KEYS)
 
 
@@ -182,18 +280,21 @@ def _worker_fitness(theta):
     return fitness(_worker_data, theta)
 
 
-def _worker_metrics(theta):
-    return _metrics(_worker_data, theta)
+def _worker_metrics(args):
+    theta, shift_m = args
+    return _metrics(_worker_data, theta, shift_m)
 
 
-def cpu_metrics_many(data, thetas, n_workers=1):
-    """Reference (filterpy) metrics for many candidates: dict of arrays, METRIC_KEYS."""
+def cpu_metrics_many(data, thetas, n_workers=1, shift_m=0.0):
+    """Reference (filterpy) metrics for many candidates: dict of arrays, METRIC_KEYS.
+
+    shift_m (default 0) starts every run with the initial east position moved by that many metres."""
     thetas = list(np.atleast_2d(np.asarray(thetas, dtype=float)))
     if n_workers > 1:
         with Pool(n_workers, initializer=_init_worker, initargs=(data, dict(OPTIONS), dict(OBJECTIVE))) as pool:
-            rows = pool.map(_worker_metrics, thetas)
+            rows = pool.map(_worker_metrics, [(t, shift_m) for t in thetas])
     else:
-        rows = [_metrics(data, t) for t in thetas]
+        rows = [_metrics(data, t, shift_m) for t in thetas]
     cols = list(zip(*rows))
     return {k: np.array(c, dtype=bool if k == "ok" else float) for k, c in zip(METRIC_KEYS, cols)}
 
@@ -217,6 +318,12 @@ class FitnessTracker:
     Each call (one evaluate_many or one single evaluation) is one generation and is
     numbered in the history. t_objective is the wall-clock time spent inside the
     objective; t_total also includes the optimizer's own work between calls.
+
+    Search space: only the dataset's active parameters (active_parameters), so an optimizer sees
+    lower/upper/theta0 of length n_active and proposes candidates of that length. A parameter that is
+    not active is held at the dataset's THETA0 value. Everything recorded (history, best_theta, the
+    convergence files) holds the full 7-value theta in THETA_NAMES order. A full-length theta is also
+    accepted as input and reduced to its active values.
     """
 
     def __init__(self, data, max_evals=None, n_workers=1, lower=LOWER, upper=UPPER, backend="cpu"):
@@ -224,7 +331,12 @@ class FitnessTracker:
             raise ValueError(f"backend must be one of {BACKENDS}")
         self.data = data
         self.max_evals = max_evals
-        self.lower, self.upper = np.asarray(lower, float), np.asarray(upper, float)
+        self.active = active_parameters(data)
+        self.names = [THETA_NAMES[i] for i in self.active]
+        self.theta_fixed = np.array(THETA0, dtype=float)      # the dataset's THETA0 (load_data set it)
+        self.full_lower, self.full_upper = np.asarray(lower, float).copy(), np.asarray(upper, float).copy()
+        self.lower, self.upper = self.full_lower[self.active], self.full_upper[self.active]
+        self.theta0 = np.clip(self.theta_fixed[self.active], self.lower, self.upper)
         self.n_workers = n_workers
         self.backend = backend
         self._pool = None
@@ -253,6 +365,23 @@ class FitnessTracker:
     @property
     def exhausted(self):
         return self.remaining <= 0
+
+    # -- search space ---------------------------------------------------------
+    def to_active(self, theta):
+        """Clipped active values of a candidate given either as its active values or as a full theta."""
+        theta = np.asarray(theta, dtype=float)
+        if theta.size == len(THETA_NAMES) and theta.size != len(self.active):
+            theta = theta[self.active]
+        if theta.size != len(self.active):
+            raise ValueError(f"candidate has {theta.size} values; this dataset searches {len(self.active)} "
+                             f"({', '.join(self.names)})")
+        return clip_theta(theta, self.lower, self.upper)
+
+    def full(self, theta_active):
+        """The full theta: the active values in place, THETA0 for the parameters that do not act."""
+        theta = self.theta_fixed.copy()
+        theta[self.active] = theta_active
+        return theta
 
     # -- evaluation -----------------------------------------------------------
     def _record(self, theta, cost):
@@ -289,14 +418,14 @@ class FitnessTracker:
             raise BudgetExhausted(f"max_evals = {self.max_evals} reached")
         if self._t_start is None:
             self._t_start = time.perf_counter()
-        theta = clip_theta(theta, self.lower, self.upper)
+        theta = self.full(self.to_active(theta))
         cost = self._objective([theta])[0]
         self._record(theta, cost)
         return cost
 
     def evaluate_many(self, thetas):
         """Score a population. Returns costs for the candidates scored, in order."""
-        thetas = [clip_theta(t, self.lower, self.upper) for t in np.atleast_2d(thetas)]
+        thetas = [self.full(self.to_active(t)) for t in np.atleast_2d(thetas)]
         n = int(min(len(thetas), self.remaining))
         thetas = thetas[:n]
         if n == 0:
@@ -341,17 +470,21 @@ def make_cost_fn(data, max_evals=None, n_workers=1, lower=LOWER, upper=UPPER, ba
                           backend=backend)
 
 
-def evals_to_converge(best_so_far, fraction=CONVERGENCE_FRACTION):
-    """First evaluation k at which the run has made `fraction` of its total improvement.
+def evals_to_converge(best_so_far, fraction=CONVERGENCE_FRACTION, start=1):
+    """First evaluation k >= start at which the run has made `fraction` of its improvement after k = start.
 
-    Improvement is measured from J*(1) to the final J*(N). A run that never improves
-    on its first evaluation converges at k = 1.
+    Improvement is measured from J*(start) to the final J*(N). start is the end of the optimizer's first
+    population (main.py passes the population size, 100), the same point for every optimizer: before it,
+    each has only scored its initial population, and measuring from J*(1) made the result depend on
+    whether the first candidate happened to be THETA0 (REVIEW.md I4). A run that does not improve after
+    k = start converges at k = start.
     """
     best = np.asarray(best_so_far, dtype=float)
     if best.size == 0:
         return 0
-    target = best[-1] + (1.0 - fraction) * (best[0] - best[-1])
-    return int(np.argmax(best <= target + 1e-12)) + 1
+    s = int(np.clip(start, 1, best.size))
+    target = best[-1] + (1.0 - fraction) * (best[s - 1] - best[-1])
+    return int(np.argmax(best[s - 1:] <= target + 1e-12)) + s
 
 
 # ---------------------------------------------------------------------------
@@ -402,17 +535,31 @@ def run_summary(data, tracker, optimizer, seed, rmse_gps=None, rmse_baseline=Non
     rmse_h comes from the reference filter whichever backend
     drove the search. rmse_baseline is the baseline's RMSE_h (not its J). best_fitness_search is the J the search saw;
     search_vs_final_diff is their difference (rounding only, for the GPU backend).
+
+    GPS references: rmse_gps / delta_vs_gps use the causal last-fix hold (gps_rmse); rmse_gps_interp is
+    the earlier, non-causal interpolated reference, kept for comparison only. mean_nis_degraded and
+    mean_nis_clean split the mean NIS between the degraded GPS sections and the rest of the drive.
+    inactive_params lists the parameters held at THETA0 because they cannot act on this dataset;
+    n_at_bound counts the active ones within 1e-6 of the search box. evals_to_converge is measured from
+    the end of the first population (population_size), the same point for every optimizer.
     """
     theta = tracker.best_theta
     result = evaluate(data, theta)
     rmse_gps = gps_rmse(data) if rmse_gps is None else rmse_gps
-    row = {"optimizer": optimizer, "seed": seed,
+    active = tracker.active
+    on_bound = ((np.abs(theta[active] - tracker.lower) < 1e-6) | (np.abs(theta[active] - tracker.upper) < 1e-6))
+    row = {"optimizer": optimizer, "seed": seed, "benchmark_version": BENCHMARK_VERSION,
            **dict(zip(THETA_NAMES, theta)),
            "fitness": result["fitness"], "nis_weight": OBJECTIVE["nis_weight"],
            "rmse_h": result["rmse_h"], "rmse_v": result["rmse_v"], "rmse_3d": result["rmse_3d"],
            "mean_nis": result["mean_nis"], "nis_dof": nis_dof(data),
            "nis_consistency": float(nis_consistency(result["mean_nis"], nis_dof(data))),
+           "mean_nis_degraded": result["mean_nis_degraded"], "mean_nis_clean": result["mean_nis_clean"],
            "rmse_gps": rmse_gps, "delta_vs_gps": result["rmse_h"] - rmse_gps,
+           "rmse_gps_interp": gps_rmse_interp(data),
+           "inactive_params": ";".join(n for i, n in enumerate(THETA_NAMES) if i not in set(active.tolist())),
+           "n_at_bound": int(on_bound.sum()),
+           "at_bound_params": ";".join(n for n, b in zip(tracker.names, on_bound) if b),
            # which filter behaviour produced the row (ekf.filter.OPTIONS)
            "gate_enabled": bool(OPTIONS["gate"]), "init_heading": bool(OPTIONS["init_heading"]),
            "plausibility": bool(OPTIONS["plausibility"]),
@@ -421,9 +568,11 @@ def run_summary(data, tracker, optimizer, seed, rmse_gps=None, rmse_baseline=Non
     if rmse_baseline is not None:
         row["delta_vs_baseline"] = result["rmse_h"] - rmse_baseline
         row["improvement_vs_baseline_pct"] = 100.0 * (rmse_baseline - result["rmse_h"]) / rmse_baseline
-    row.update({f"theta0_{n}": v for n, v in zip(THETA_NAMES, THETA0)})   # the dataset's starting point
+    row.update({f"theta0_{n}": v for n, v in zip(THETA_NAMES, tracker.theta_fixed)})   # the dataset's starting point
     best = tracker.convergence()["best_so_far"].to_numpy()
-    row.update({"evals_to_converge": evals_to_converge(best), "evals_to_best": tracker.evals_to_best,
+    start = int(population_size) if population_size else 1
+    row.update({"evals_to_converge": evals_to_converge(best, start=start), "converge_from_k": start,
+                "evals_to_best": tracker.evals_to_best,
                 "n_evals": tracker.n_evals, "max_evals": tracker.max_evals,
                 "t_total": tracker.t_total, "t_eval": tracker.t_eval,
                 "backend": tracker.backend, "population_size": population_size,

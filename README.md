@@ -3,16 +3,19 @@
 BTP I (MEMEC702), Netaji Subhas University of Technology, Mechanical Engineering.
 Team: Anish Verma, Raghav Anthwal, Adrishikhar Deka, Sanvi Shokeen. Supervisor: Dr Vijayant Agarwal.
 
-We tune the process noise **Q** and the measurement noise **R** together, offline, for one fixed 16-state GPS–IMU Extended Kalman Filter. Q and R are set once at the start of a run and stay constant. Four optimizers are benchmarked under identical conditions against the hand-set starting values (`THETA0`):
+We tune the process noise **Q** and the measurement noise **R** together, offline, for one fixed 16-state GPS–IMU Extended Kalman Filter. Q and R are set once at the start of a run and stay constant. Five optimizers are benchmarked under identical conditions against the hand-set starting values (`THETA0`):
 
 - Genetic Algorithm (GA)
 - Particle Swarm Optimization (PSO)
 - Differential Evolution (DE)
 - Grey Wolf Optimizer (GWO)
+- Bayesian Optimization (BO), with the math in [`BAYESIAN_OPTIMIZATION.md`](BAYESIAN_OPTIMIZATION.md)
 
-**Methodology.** Q/R optimization is performed offline using the complete recorded flight. The primary optimization objective is whole-flight horizontal position RMSE.
+**Methodology.** Q/R optimization is performed offline using the complete recorded flight. The optimizer score combines whole-flight horizontal position RMSE with the filter's consistency (NIS).
 
-The experiment evaluates the ability of the optimization algorithms to identify Q/R parameters for each of three recorded runs, separately: the ETH Zurich flight and the iNav-WHU `playground00` and `street00` drives, each with its raw GPS degraded in three sections, about 5 m of added error, about 15 m and a complete outage (see [Scenario `outages`](#scenario-outages-raw-gps-with-degraded-sections)), under a fixed budget of 1,000 evaluations per seed (population 100 × 10 generations) and 5 seeds per optimizer. Each dataset's filter starts from its own `THETA0`. It does not test generalization to unseen runs.
+The experiment evaluates the ability of the optimization algorithms to identify Q/R parameters for each of three recorded runs, separately: the ETH Zurich flight and the iNav-WHU `playground00` and `street00` drives, each with its raw GPS degraded in three sections, about 5 m of added error, about 15 m and a complete outage (see [Scenario `outages`](#scenario-outages-raw-gps-with-degraded-sections)), under a fixed budget of 1,000 evaluations per seed (population 100 × 10 generations) and 10 seeds per optimizer. Each dataset's filter starts from its own `THETA0`. Every tuned θ is then scored, without re-tuning, on three new draws of the section noise and on the other iNav-WHU drive ([Out-of-sample check](#out-of-sample-check)), and the optimizers are ranked on that as well as on the data they were tuned on.
+
+> **Status, 3 December 2026.** The code now carries the fixes for every issue in [`ISSUES.md`](ISSUES.md) (benchmark version 2, `ekf.BENCHMARK_VERSION`). The [Results](#results) below are still those of version 1, the November 2026 runs with 5 seeds, until the version-2 benchmark is run (`python reset.py`, then `python main.py`, about 32 h on the RTX 3050 Laptop GPU). Claims of version 1 that the review showed to be wrong are marked where they appear.
 
 **Other datasets.** The EKF reads one processed dataset at a time, chosen with `--dataset` (ETH Zurich by default). A data pipeline turns the raw files of several other sources into the same format, and marks which ones can drive a GPS-aided EKF tuned against ground truth. Of the 93 datasets processed so far, ETH and the two iNav-WHU sequences can; see [Other datasets and the data pipeline](#other-datasets-and-the-data-pipeline) and [Results on other datasets](#results-on-other-datasets).
 
@@ -20,8 +23,9 @@ The experiment evaluates the ability of the optimization algorithms to identify 
 
 | Branch | Holds |
 |---|---|
-| `main` | Everything needed to run the benchmark: the data (`data/`, `raw_data/`, `processed_data/`), the data pipeline, the EKF and fitness (`ekf/`), the four optimizers and their configs, `main.py`, the plotting scripts, this README and the results |
+| `main` | Everything needed to run the benchmark: the data (`data/`, `raw_data/`, `processed_data/`), the data pipeline, the EKF and fitness (`ekf/`), the five optimizers and their configs, `main.py`, the plotting scripts, this README and the results |
 | `ga`, `pso`, `de`, `gwo`, `hisa` | One optimizer each: its code and its config file only |
+| `bo` | Where Bayesian Optimization (`BO.py`) and benchmark version 2 were developed; merged into `main` |
 | `data` | The datasets (`data/`, `raw_data/`, `processed_data/` for ETH, iNav-WHU and our rig's car drives) and the data pipeline only |
 | `results` | The graphs and per-run files from `main.py` only |
 
@@ -29,7 +33,7 @@ Shared code (filter, fitness, pipeline) changes on `main`. An optimizer is edite
 
 ## Running everything
 
-One command prepares the datasets, runs GA, PSO, DE and GWO on each of them, one optimizer at a time on the GPU, and builds every table and graph:
+One command prepares the datasets, runs GA, PSO, DE, GWO and BO on each of them, one optimizer at a time on the GPU, and builds every table and graph:
 
 ```bash
 python main.py                      # scenario "outages" (the default)
@@ -45,28 +49,29 @@ A scenario is a set of datasets with its own results folder, `results/<scenario>
 | Option | Does |
 |---|---|
 | `--plan` | Prepares the datasets, then prints what would run and a time estimate |
-| `--smoke` | Tiny budget (population 4, 8 evaluations, seed 1) into `results_smoke/<scenario>/`, to check the pipeline end to end |
+| `--smoke` | Tiny budget (population 4, 8 evaluations, seeds 1 and 2) into `results_smoke/<scenario>/`, to check the pipeline end to end |
 | `--scenario` | A scenario of `SCENARIOS` (default `outages`) |
-| `--plots-only` | Rebuilds the tables and figures from `results/<scenario>/` |
+| `--plots-only` | Rebuilds the tables and figures from `results/<scenario>/` (and scores whatever the out-of-sample check is missing) |
 | `--datasets`, `--optimizers` | A subset, e.g. `--datasets eth_outages_s0 --optimizers PSO GWO` |
+| `--allow-any-branch` | Run from a branch other than `main` |
 
-It runs from `main` with a CUDA build of PyTorch and refuses to start on another branch. It is resumable: a seed whose `runs.csv` row, convergence curve and incumbents file are complete is skipped, so it can be stopped (Ctrl+C) and started again. A lock file (`results/<scenario>/.main.lock`) stops two runs from sharing the GPU. Everything printed goes to `results/<scenario>/main.log`, and every session is recorded in `results/<scenario>/main_manifest.json` (settings, versions, GPU, git commit, each dataset's `THETA0`, timings, checks).
+It runs from `main` with a CUDA build of PyTorch and refuses to start on another branch unless given `--allow-any-branch`. It is resumable: a seed whose `runs.csv` row, convergence curve and incumbents file are complete is skipped, so it can be stopped (Ctrl+C) and started again. A row, baseline or validation written by older code (a different `benchmark_version`) is never reused: it is run again. A lock file (`results/<scenario>/.main.lock`) stops two runs from sharing the GPU. Everything printed goes to `results/<scenario>/main.log`, and every session is recorded in `results/<scenario>/main_manifest.json` (settings, versions, GPU, git commit, each dataset's `THETA0`, timings, checks).
 
-It first prepares the datasets: a source missing from `processed_data/` is processed from `raw_data/`, and its degraded copy is written by `make_noisy_gps.py` (`SECTIONS` there); both steps are skipped when the files are already there. Then, for each dataset, it:
+It first prepares the datasets: a source missing from `processed_data/` is processed from `raw_data/`, and its degraded copies are written by `make_noisy_gps.py` (`SECTIONS` there): the tuning copy (noise seed 0) and three held-out copies (seeds 1–3, same sections, new noise); all steps are skipped when the files are already there. Then, for each dataset, it:
 
 1. centres `THETA0` and the bounds on that dataset (`ekf.load_data`, see below);
-2. checks the GPU objective: the first 24 candidates GA scores for seed 1 are scored again by the filterpy reference on the CPU; the run stops if any difference in the optimizer score, RMSE or NIS exceeds `TOL_RMSE = 1e-6` (absolute up to 1, relative above). A candidate whose filter is numerically chaotic (mean NIS above 1,000) is reported but not held to the tolerance: on `street00_gps64m_s0` one such candidate (mean NIS about 75,000, vertical error about 50 km) moves between 82 and 123 m on the CPU alone when its parameters change by 10⁻¹², so rounding decides its result on any backend;
+2. checks the GPU objective: the first 24 candidates GA scores for seed 1 are scored again by the filterpy reference on the CPU; the run stops if any difference in the optimizer score, RMSE or NIS exceeds `TOL_RMSE = 1e-6` (absolute up to 1, relative above). Some candidates are numerically chaotic: rounding decides their result on any backend. To find them, filterpy scores every candidate a second time with the initial position moved by 10⁻⁹ m (`CHAOS_SHIFT_M`). A candidate whose score or mean NIS then moves by more than a tenth of the tolerance is reported but not held to it, and at least half the candidates must be held to it. In the version-2 bounds this leaves out 3 of the 24 candidates on ETH, 5 on `playground00` and 4 on `street00`; filterpy's two runs of them differ by up to 96 %. Their mean NIS runs from 20 to 12,000, overlapping that of well-behaved candidates, so version 1's rule (mean NIS above 1,000) would have missed 8 of the 12. The other 60 agree to 4.7 × 10⁻⁸ or better;
 3. scores the baseline `THETA0`;
-4. runs GA, PSO, DE and GWO, five seeds each, then checks that every seed used exactly 1,000 evaluations (`n_evals`, `n_objective_evals` and the convergence-curve rows), and scores the mean NIS of every incumbent (each best-so-far θ) of every seed on the GPU (`ekf/response.py`), kept as data in `incumbents_seed<s>.csv`;
+4. runs GA, PSO, DE, GWO and BO, ten seeds each, then checks that every seed used exactly 1,000 evaluations (`n_evals`, `n_objective_evals` and the convergence-curve rows), and scores the mean NIS of every incumbent (each best-so-far θ) of every seed on the GPU (`ekf/response.py`), kept as data in `incumbents_seed<s>.csv`;
 5. writes the dataset's table and convergence figure.
 
-Then it writes `results/<scenario>/summary/`: one table over all datasets, the best values, a convergence figure and an accuracy-vs-convergence figure, one panel per dataset; the maps (`plot_maps.py`); and, for `outages`, the per-section metrics and figure (`plot_sections.py`).
+Then it writes `results/<scenario>/summary/`: one table over all datasets, the best values, the significance, fixed-k convergence and parameter-spread tables, a convergence figure and an accuracy-vs-convergence figure, one panel per dataset; the maps (`plot_maps.py`); for `outages`, the per-section metrics and figure (`plot_sections.py`); and last the [out-of-sample check](#out-of-sample-check) (`held_out.py`, on the CPU reference; for `rig`, each car's θ on the other two cars).
 
-**Time.** On an RTX 4060 Laptop GPU the benchmark took 9.75 h: 0.65 h for ETH, 4.40 h for `playground00` and 4.64 h for `street00` (`--plan` estimates 6.0 h; it scales from batches of 200 candidates, and at population 100 a candidate costs about 1.5 times as much).
+**Time.** Version 1 (5 seeds) took 9.75 h on an RTX 4060 Laptop GPU for GA, PSO, DE and GWO, and 3.85 h for BO on an RTX 3050 Laptop GPU. Running several processes on one GPU gives no speedup (measured on the RTX 3050: two processes take twice as long per batch). Version 2 (10 seeds, every optimizer on the RTX 3050): about 36 min per optimizer and seed for the three datasets (ETH 2.5 min, each iNav-WHU drive 16–18 min), so about 31 h for the search and about 30 min for the out-of-sample check, about 32 h in all. Scenario `rig`: `--plan` estimates about 7.5 h. Leave the machine idle: the wall-clock times are part of the results (`t_total`).
 
 ## Per-dataset THETA0
 
-`THETA0` and its bounds used to come from the ETH sensor for every dataset, which put the iNav-WHU sensor's own noise outside the search. Now `ekf.load_data` gives each dataset its own `THETA0` (`ekf.data.dataset_theta0`) and re-centres the bounds on it (`THETA0` ± 3 for Q, ± 2 for R; `ekf.tuning.set_search_space`), so each dataset's filter starts from, and searches around, its own sensors:
+`THETA0` and its bounds used to come from the ETH sensor for every dataset, which put the iNav-WHU sensor's own noise outside the search. Now `ekf.load_data` gives each dataset its own `THETA0` (`ekf.data.dataset_theta0`) and re-centres the bounds on it (`THETA0` ± 4 decades for Q, ± 3 for R; `ekf.tuning.set_search_space`; ± 3 and ± 2 in version 1, where 31 of the 75 best θ had a searched parameter on a bound), so each dataset's filter starts from, and searches around, its own sensors:
 
 - ETH keeps the hand-set `THETA0` (built from the same statistics, see [Decision vector](#decision-vector)).
 - Other sources: `q_acc` and `q_gyro` from the IMU's first 10 s at rest (variance × sample interval); `r_xy` and `r_z` from the receiver's reported σ (`std_e`, `std_n`, `std_u`) when the GPS file has them.
@@ -76,10 +81,12 @@ Then it writes `results/<scenario>/summary/`: one table over all datasets, the b
 | Dataset | `log_q_acc` | `log_q_gyro` | `log_q_ba` | `log_q_bg` | `log_r_xy` | `log_r_z` | `log_r_vel` |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `eth_outages_s0` | 0.20 | −3.00 | −5.00 | −8.00 | 1.00 | 1.50 | 0.00 |
-| `playground00_outages_s0` | −5.40 | −8.32 | −5.00 | −8.00 | −0.22 | 0.30 | 0.00 (unused: no velocity) |
-| `street00_outages_s0` | −5.57 | −8.84 | −5.00 | −8.00 | −0.01 | 0.47 | 0.00 (unused: no velocity) |
+| `playground00_outages_s0` | −5.40 | −8.32 | −5.00 | −8.00 | −0.22 | 0.30 | 0.00 (not searched: no velocity) |
+| `street00_outages_s0` | −5.57 | −8.84 | −5.00 | −8.00 | −0.01 | 0.47 | 0.00 (not searched: no velocity) |
 
 Every `runs.csv` row records the dataset's `THETA0` (`theta0_<name>` columns).
+
+**Only the parameters that act are searched** (`ekf.active_parameters`). The iNav-WHU receivers give no velocity, so `log_r_vel` never enters the filter there: every value scores the same (checked: changing it by 2.5 decades leaves the score identical to the last digit). Since version 2 the optimizers search 6 parameters on iNav-WHU and 7 on ETH; the unused one is held at `THETA0` and reported as "–" (`inactive_params` in `runs.csv`). Version 1 searched all 7 everywhere, and BO's GP found the dead dimension by itself (length scale at its upper bound).
 
 ## Scenario `outages`: raw GPS with degraded sections
 
@@ -90,7 +97,8 @@ The benchmark keeps each receiver's own GPS and degrades it only where a real re
 - section 2: **about 15 m** (σ = 15/√2 m per axis);
 - section 3: **complete outage**: the fixes are removed, and the filter runs on the IMU alone;
 - ETH's GPS velocity is kept (it is raw GPS) and gets 0.5 and 1.5 m/s of white noise in sections 1 and 2; iNav-WHU has no GPS velocity;
-- seed 0, so every optimizer sees the same fixes. `THETA0` is the raw dataset's (no added noise in R): the filter is tuned for the receiver it normally has and is not told when the GPS degrades.
+- seed 0, so every optimizer sees the same fixes. `THETA0` is the raw dataset's (no added noise in R): the filter is tuned for the receiver it normally has and is not told when the GPS degrades;
+- held-out copies `<source>_outages_s1`, `_s2`, `_s3`: the same three sections, with new noise in the two noisy ones. They are never tuned on; the [out-of-sample check](#out-of-sample-check) scores the tuned θ on them.
 
 The sections, as written (GPS error = horizontal RMS error of the fixes against the truth at each fix's time):
 
@@ -108,16 +116,20 @@ The vehicles are slow (about 1.3 m/s on iNav-WHU, 0.6–0.9 m/s on ETH in these 
 
 $$\text{optimizer score}(\theta) = \text{RMSE}_h \cdot \left(1 + w \left|\log_{10}\frac{\overline{\text{NIS}}}{\text{dof}}\right|\right), \qquad w = 1$$
 
-so a filter whose mean NIS equals the number of GPS channels used (dof: 6 on ETH, with velocity; 3 on iNav-WHU) scores its RMSE_h, and one that is 10 times over- or underconfident counts double ([The optimizer score](#the-optimizer-score) explains it with an example). On 200 random candidates per dataset (`THETA0` and 199 uniform in the bounds, on the GPU), the lowest RMSE_h on `playground00` is 1.82 m at mean NIS 94.5, and the lowest optimizer score is 2.03 m at NIS 3.23. On `street00` the score picks 2.39 m at NIS 3.06, rather than 2.26 m at NIS 4.19. On ETH both pick the same candidate, 53.1 m at NIS 2.15.
+so a filter whose mean NIS equals the number of GPS channels used (dof: 6 on ETH, with velocity; 3 on iNav-WHU) scores its RMSE_h, and one that is 10 times over- or underconfident counts double ([The optimizer score](#the-optimizer-score) explains it with an example). On 200 random candidates per dataset (`THETA0` and 199 uniform in the version-1 bounds, on the GPU), the lowest RMSE_h on `playground00` is 1.82 m at mean NIS 94.5, and the lowest optimizer score is 2.03 m at NIS 3.23. On `street00` the score picks 2.39 m at NIS 3.06, rather than 2.26 m at NIS 4.19. On ETH both pick the same candidate, 53.1 m at NIS 2.15.
 
-**What `plot_sections.py` reports.** For the baseline and the best seed of each optimizer, rerun on the filterpy reference, per section: the filter's RMSE_h and largest error in the section, its error when the section ends (for the outage, the drift on the IMU alone), RMSE_h over the next 30 s, the seconds until the error is back within the filter's own RMSE_h outside the sections, and the mean NIS of the updates in the section (how far the filter's confidence is from the degraded GPS); plus each run's RMSE_h outside the sections and over the whole drive. Files: `sections.md`/`.csv`/`.png` per dataset and in `summary/`; the maps also mark the three sections on the ground truth.
+**A mean NIS of dof is not evidence of consistency.** The score drives the whole-drive mean NIS to dof, so meeting it is the optimizer hitting its target. With one constant R, the filter cannot be honest about both the receiver's normal ~1 m fixes and the 15 m section: in version 1 the tuned iNav-WHU filters were about 10 times overconfident inside the noisy sections (NIS 30–36) and 30–75 times underconfident outside them (NIS 0.04–0.10), which averages to about 3. Every run therefore reports the two halves separately: `mean_nis_degraded` (GPS updates inside the noisy sections) and `mean_nis_clean` (the rest). A time-varying or adaptive R would address this, but it changes the filter under study (constant Q and R), so it is left as future work; see [Known limits](#known-limits).
 
-**Before tuning.** At `THETA0` the outage costs very different amounts on the two sensors. The iNav-WHU ADIS16465 (200 Hz) drifts to 62 m (`playground00`) and 21 m (`street00`) by the end of its 54–61 s outage. ETH's IMU (10 Hz) drifts to 7.4 km in 82 s, so ETH's whole-drive RMSE_h at `THETA0` is 611 m, against 5.4 and 3.0 m on iNav-WHU. ETH's tuning will therefore be mostly about the outage drift; its RMSE_h outside the sections (3.9 m at `THETA0`) is in the section tables. With the drift this large the GPU still matches filterpy to 10⁻¹¹ m (`THETA0` and 5 random candidates).
+**Raw GPS reference.** "Raw GPS" means what the receiver alone delivers in real time: at each ground-truth time, the last fix received (`ekf.gps_rmse`, zero-order hold). Through the outage it keeps reporting the last fix before it. Version 1 interpolated between fixes instead, which across the outage draws a line to the first fix *after* it, using future data; that value is kept as `rmse_gps_interp` for comparison only. On the tuning copies the causal reference is 9.30 m (ETH), 9.74 m (`playground00`) and 10.16 m (`street00`) over the whole drive, against 4.61, 3.09 and 3.20 m interpolated.
+
+**What `plot_sections.py` reports.** For the baseline and the best seed of each optimizer, rerun on the filterpy reference, per section: the GPS fixes' error and the held GPS's error in the section, the filter's RMSE_h and largest error in the section, its error when the section ends (for the outage, the drift on the IMU alone), RMSE_h over the next 30 s, the seconds until the error is back within the filter's own RMSE_h outside the sections, and the mean NIS of the updates in the section (how far the filter's confidence is from the degraded GPS); plus each run's RMSE_h outside the sections (next to held GPS's) and over the whole drive. Files: `sections.md`/`.csv`/`.png` per dataset and in `summary/`; the maps also mark the three sections on the ground truth.
+
+**Before tuning.** At `THETA0` the outage costs very different amounts on the two sensors. The iNav-WHU ADIS16465 (200 Hz) is 71.4 m (`playground00`) and 34.7 m (`street00`) off when the GPS returns after its 54–61 s outage. ETH's IMU (10 Hz) drifts to 7.4 km in 82 s, so ETH's whole-drive RMSE_h at `THETA0` is 609.3 m, against 6.58 and 3.94 m on iNav-WHU. ETH's tuning will therefore be mostly about the outage drift; its RMSE_h outside the sections (3.9 m at `THETA0`) is in the section tables. With the drift this large the GPU still matches filterpy to 10⁻¹¹ m (`THETA0` and 5 random candidates).
 
 ## Scenario `rig`: our own car drives
 
 ```bash
-python main.py --scenario rig       # --plan estimates 1.5 h on the GPU
+python main.py --scenario rig       # --plan estimates 7.5 h on the GPU (5 optimizers x 10 seeds)
 ```
 
 Three drives of our own sensor rig in a car, recorded on 5 December 2026 with `laptop_logger`. Each has a 100 Hz IMU with no magnetometer, and GNSS position, speed and course every 2 s. There is no reference system, so the ground truth is traced from the map.
@@ -145,7 +157,7 @@ Raw GPS against that truth (`n` fixes, horizontal error at each fix):
 | `rig/carB` | 4.18 km, 450 s | 224 | 5.33 m | 3.55 m | 10.2 m | 13.5 m | 1.62 / 5.08 m | 65 % / 94 % |
 | `rig/carC` | 3.74 km, 414 s | 206 | 6.78 m | 5.09 m | 12.5 m | 20.1 m | 2.44 / 6.33 m | 50 % / 86 % |
 
-**Settings.** The optimizer score is as in `outages` (w = 1, dof = 5). The plausibility rule is on with `max_speed_ms` = 35 m/s (`MAX_SPEED` in `main.py`): the cars reach 24 m/s, and at 6 m/s the rule rejects almost every fix. `THETA0` comes from the first 10 s of IMU data, as for any non-ETH source. carA is already moving then, so its `q_acc` and `q_gyro` start high; the ± 3 decade bounds still cover the other cars' values. The receivers report no σ, so R starts at the ETH values.
+**Settings.** The optimizer score is as in `outages` (w = 1, dof = 5). The plausibility rule is on with `max_speed_ms` = 35 m/s (`MAX_SPEED` in `main.py`): the cars reach 24 m/s, and at 6 m/s the rule rejects almost every fix. `THETA0` comes from the first 10 s of IMU data, as for any non-ETH source. carA is already moving then, so its `q_acc` and `q_gyro` start high; the ± 4 decade bounds still cover the other cars' values. The receivers report no σ, so R starts at the ETH values. The GPS gives altitude and horizontal velocity, so all 7 parameters are searched. There is no degraded copy to redraw, so the [out-of-sample check](#out-of-sample-check) scores each car's tuned θ on the other two cars (same rig, different routes) and ranks the optimizers on that.
 
 | Dataset | `log_q_acc` | `log_q_gyro` | `log_q_ba` | `log_q_bg` | `log_r_xy` | `log_r_z` | `log_r_vel` |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -155,15 +167,19 @@ Raw GPS against that truth (`n` fixes, horizontal error at each fix):
 
 ## Optimizers
 
-All four use the same budget, the same decision vector and bounds, the same fitness and the GPU backend. Settings are in each `<NAME>_config.py`.
+All five use the same budget, the same decision vector and bounds, the same fitness and the GPU backend. Settings are in each `<NAME>_config.py`.
 
-| | GA | PSO | DE | GWO |
-|---|---|---|---|---|
-| Population × generations | 100 × 10 | 100 × 10 | 100 × (1 + 9) | 100 × 10 |
-| Evaluations per seed | 1,000 | 1,000 | 1,000 | 1,000 |
-| Seeds | 1–5 | 1–5 | 1–5 | 1–5 |
-| Operators | tournament 3, 2 elites, BLX-0.5 crossover (0.9), Gaussian mutation (0.2, σ = 10 % of range) | global best, inertia 0.9 → 0.4, c1 = c2 = 1.49445, velocity clamp 20 %, absorbing walls | DE/rand/1/bin, F = 0.7, CR = 0.9, greedy selection | α/β/δ leaders, a from 2 to 0 |
-| Starting population | uniform in bounds, `THETA0` as one individual | uniform in bounds | uniform in bounds, `THETA0` as one individual | uniform in bounds, `THETA0` as one wolf |
+| | GA | PSO | DE | GWO | BO |
+|---|---|---|---|---|---|
+| Population × generations | 100, then 98 new children per generation (+ the 2 elites) | 100 × 10 | 100 × (1 + 9) | 100 × 10 | initial design 100 + 9 batches of 100 |
+| Evaluations per seed | 1,000 | 1,000 | 1,000 | 1,000 | 1,000 |
+| Seeds | 1–10 | 1–10 | 1–10 | 1–10 | 1–10 |
+| Operators | tournament 3, 2 elites (kept with their scores, not re-scored), BLX-0.5 crossover (0.9), Gaussian mutation (0.2, σ = 10 % of range) | global best, inertia 0.9 → 0.4, c1 = c2 = 1.49445, velocity clamp 20 %, absorbing walls | DE/rand/1/bin, F = 0.7, CR = 0.9, greedy selection | α/β/δ = the three best wolves found so far, a from 2 to 0 | Gaussian process (Matérn-5/2, one length scale per parameter) on log score; log expected improvement; batch by Kriging believer over 5,120 candidates |
+| Starting population | uniform in bounds, `THETA0` as one individual | uniform in bounds, `THETA0` as one particle | uniform in bounds, `THETA0` as one individual | uniform in bounds, `THETA0` as one wolf | Latin hypercube, `THETA0` as one point |
+
+Every run draws from its own random stream, `ekf.optimizer_rng(name, seed)`, so the runs of different optimizers are independent samples and can be compared with a Mann-Whitney test.
+
+Changed in version 2 (`ISSUES.md` #5, #12–14): PSO now starts from `THETA0` like the others; GA, PSO, DE and GWO no longer share the same initial population for a given seed; GWO keeps the best wolves found so far as leaders (canonical GWO; before, the leaders were the best of the current pack only, so the pack could lose its best wolf); GA no longer spends 18 of its 1,000 evaluations re-scoring its elites.
 
 HISA, on the `hisa` branch, searches a different decision vector (initial biases and R) at its own budget, so it is not part of `main.py`.
 
@@ -180,7 +196,7 @@ HISA, on the `hisa` branch, searches a different decision vector (initial biases
 | `ekf/tuning.py` | Decision vector, bounds, `theta_to_QR`, the canonical `fitness`, `FitnessTracker`, `robustness` and the result helpers |
 | `ekf/gpu.py` | The same EKF batched over candidates on the GPU (PyTorch, float64), used by `FitnessTracker(backend="gpu")`, and `compare_with_cpu` |
 | `ekf/response.py` | Mean NIS of every incumbent of a run (on the GPU), and the accuracy-NIS-compute path of a seed |
-| `GA.py`, `PSO.py`, `DE.py`, `GWO.py` | The optimizers; settings in `<NAME>_config.py` |
+| `GA.py`, `PSO.py`, `DE.py`, `GWO.py`, `BO.py` | The optimizers; settings in `<NAME>_config.py` |
 | `main.py` | Prepares the datasets, runs every optimizer on each and builds all outputs |
 | `reset.py` | Removes one scenario's generated data (`results/<scenario>/` and its degraded datasets) so its next run starts from scratch; `--all` removes everything generated |
 | `make_noisy_gps.py` | Writes a derived dataset with white (and optionally Gauss-Markov) noise on its GPS, or (`--sections`) raw GPS with the three degraded sections |
@@ -188,6 +204,8 @@ HISA, on the `hisa` branch, searches a different decision vector (initial biases
 | `plot_maps.py` | OpenStreetMap maps per dataset: ground truth, GPS, baseline EKF and each optimizer's best run (`map.png`, `map.html`) |
 | `plot_rig_truth.py` | Scenario `rig`: each drive's GPS fixes and OSM-traced truth on the map, with the GPS error along and across the road (`processed_data/rig/<car>/truth.png`) |
 | `plot_sections.py` | Scenario `outages`: each filter's error and consistency in and after each degraded GPS section (`sections.md`, `sections.png`) |
+| `held_out.py` | The [out-of-sample check](#out-of-sample-check): every tuned θ scored on new noise draws and on the other iNav-WHU drive (`held_out.csv`, `summary/held_out.md`) |
+| `analysis/eth_accelerometer.py` | The check behind `ISSUES.md` #10: whether ETH's low specific force explains its outage drift |
 | `run_baseline.py` | Evaluates `THETA0` through the same fitness and writes `results/baseline/` (`results/<dataset>/baseline/` for other datasets) |
 | `plot_trajectories.py` | Map of ground truth, GNSS and EKF trajectories in local ENU, with the error over time |
 
@@ -220,9 +238,11 @@ score = ekf.fitness(data, ekf.THETA0)             # optimizer score: RMSE_h weig
 rmse = ekf.evaluate(data, ekf.THETA0)["rmse_h"]   # whole-flight horizontal RMSE, metres
 
 # What every optimizer calls: same fitness, plus budget, best-so-far history and timing
-seed = 0
+seed = 1
 cost_fn = ekf.make_cost_fn(data, max_evals=1000, n_workers=8)
-population = np.random.default_rng(seed).uniform(ekf.LOWER, ekf.UPPER, (20, 7))
+rng = ekf.optimizer_rng("MyOptimizer", seed)      # its own random stream
+# the search space is the dataset's active parameters: cost_fn.lower, .upper, .theta0, .names
+population = rng.uniform(cost_fn.lower, cost_fn.upper, (20, cost_fn.lower.size))
 costs = cost_fn.evaluate_many(population)         # or cost_fn(theta) for one candidate
 # ... the optimizer's own loop, until cost_fn.exhausted ...
 row, _ = ekf.run_summary(data, cost_fn, "GA", seed, rmse_baseline=rmse)
@@ -241,19 +261,21 @@ costs = cost_fn.evaluate_many(population)         # 200 candidates -> one batche
 
 ## Results
 
+> **These are the results of benchmark version 1**, from the code before the fixes in [`ISSUES.md`](ISSUES.md): 5 seeds, bounds ± 3 / ± 2, 7 parameters on every dataset, an interpolated (non-causal) raw-GPS reference, PSO without `THETA0`, GWO without elitism, and GA, PSO, DE and GWO sharing their initial populations. They will be replaced by the version-2 run. Until then, read them with [`REVIEW.md`](REVIEW.md): the ETH numbers describe one noise draw, "vs raw GPS" uses the interpolated reference, and items 3 and 5 of [What the results show](#what-the-results-show) are not supported.
+
 `python main.py` (scenario `outages`) on an RTX 4060 Laptop GPU, 22 November 2026: GA, PSO, DE and GWO, population 100 × 10 generations = 1,000 evaluations × seeds 1–5, on `eth_outages_s0`, `playground00_outages_s0` and `street00_outages_s0`, each from its own `THETA0`. Setup:
 - the raw GPS of each receiver, with three sections of 76.2 m (250 ft) of travel: about 5 m added error, about 15 m, and an outage ([scenario](#scenario-outages-raw-gps-with-degraded-sections));
 - the optimizer score, which weighs RMSE_h by NIS consistency ([below](#the-optimizer-score));
 - the GPS plausibility rule on ([GPS plausibility rule](#gps-plausibility-rule)).
 
-Total 9.75 h: ETH 0.65 h, `playground00` 4.40 h, `street00` 4.64 h. The GPU-vs-filterpy check of the optimizer score passed on all three datasets (largest scaled difference 7.1 × 10⁻⁹, no chaotic candidates), and every seed used exactly 1,000 evaluations. All numbers are re-scored by the filterpy reference. Full tables:
+Total 9.75 h: ETH 0.65 h, `playground00` 4.40 h, `street00` 4.64 h. BO was added on 29–30 November 2026 with `python main.py --optimizers BO` on an RTX 3050 Laptop GPU (3.85 h), under the same `check_configs` rules; see [`BAYESIAN_OPTIMIZATION.md`](BAYESIAN_OPTIMIZATION.md) §14. The GPU-vs-filterpy check of the optimizer score passed on all three datasets (largest scaled difference 7.1 × 10⁻⁹, no chaotic candidates), and every seed used exactly 1,000 evaluations. All numbers are re-scored by the filterpy reference. Full tables:
 - [`results/outages/summary/results_table.md`](results/outages/summary/results_table.md)
 - [`best_values.md`](results/outages/summary/best_values.md)
 - [`sections.md`](results/outages/summary/sections.md)
 
 ### The optimizer score
 
-The four optimizers each minimise one number, so the two measures, accuracy (RMSE_h) and consistency (NIS), are combined into one **optimizer score**:
+The five optimizers each minimise one number, so the two measures, accuracy (RMSE_h) and consistency (NIS), are combined into one **optimizer score**:
 
 $$\text{optimizer score} = \text{RMSE}_h \times \left(1 + \left|\log_{10}\frac{\text{mean NIS}}{\text{dof}}\right|\right)$$
 
@@ -297,17 +319,22 @@ Mean ± std over 5 seeds, over the whole drive with the sections included. Raw G
 | | GA | 29.38 ± 6.50 | 25.44 ± 6.94 | 9.45 | 491 ± 366 | 1.8 min |
 | | PSO | 28.86 ± 7.84 | 24.00 ± 6.62 | 8.00 | 294 ± 225 | 1.8 min |
 | | DE | 45.83 ± 15.01 | 39.90 ± 15.67 | 7.10 | 444 ± 358 | 1.8 min |
-| | **GWO** | **28.62 ± 12.11** | 26.06 ± 7.68 | 5.24 | 429 ± 296 | 1.8 min |
+| | GWO | 28.62 ± 12.11 | 26.06 ± 7.68 | 5.24 | 429 ± 296 | 1.8 min |
+| | **BO** | **27.01 ± 2.79** | **22.75 ± 2.55** | 5.24 | 283 ± 153 | 3.0 min † |
 | `playground00` (3.09 m) | Baseline (`THETA0`) | 11.60 | 6.582 | 17.37 (3) | – | – |
 | | GA | 1.853 ± 0.011 | 1.836 ± 0.029 | 3.05 | 366 ± 159 | 12.2 min |
 | | PSO | 1.848 ± 0.024 | 1.844 ± 0.024 | 2.99 | 156 ± 92 | 12.2 min |
 | | DE | 1.922 ± 0.022 | 1.847 ± 0.037 | 3.17 | 425 ± 208 | 12.2 min |
-| | **GWO** | **1.845 ± 0.025** | **1.834 ± 0.028** | 2.98 | 365 ± 48 | 12.2 min |
+| | GWO | 1.845 ± 0.025 | 1.834 ± 0.028 | 2.98 | 365 ± 48 | 12.2 min |
+| | **BO** | **1.814 ± 0.028** | **1.812 ± 0.029** | 3.00 | 163 ± 68 | 13.4 min † |
 | `street00` (3.20 m) | Baseline (`THETA0`) | 6.475 | 3.940 | 13.20 (3) | – | – |
 | | GA | 2.265 ± 0.098 | 2.222 ± 0.109 | 2.95 | 593 ± 221 | 12.9 min |
 | | PSO | 2.063 ± 0.055 | 2.059 ± 0.056 | 3.01 | 183 ± 230 | 12.9 min |
 | | DE | 2.347 ± 0.152 | 2.287 ± 0.144 | 3.11 | 609 ± 231 | 12.9 min |
 | | **GWO** | **2.041 ± 0.112** | **2.037 ± 0.110** | 3.00 | 673 ± 198 | 12.9 min |
+| | BO | 2.073 ± 0.040 | 2.066 ± 0.040 | 3.00 | 573 ± 155 | 14.0 min † |
+
+† BO ran on a slower GPU (RTX 3050 against RTX 4060) and the machine was not idle for the whole run, so its measured times (4.9, 17.5 and 20.5 min per seed) cannot be compared with the others'. The GPU pass for a batch of 100 costs the same whichever optimizer picks the candidates, so the time shown is the others' time plus BO's own surrogate time (59–85 s per seed). See [`BAYESIAN_OPTIMIZATION.md`](BAYESIAN_OPTIMIZATION.md) §14.
 
 ### In the sections
 
@@ -317,20 +344,24 @@ The best seed of each optimizer against the baseline (`plot_sections.py`, all nu
 |---|---|---:|---:|---:|---:|---:|
 | ETH | Baseline | 3.11 | 4.06 | 3,489 | 7,403 | 3.91 |
 | | GA / PSO / DE / GWO | 3.06–3.11 | 3.89–5.41 | 92–114 | 50–292 | 3.82–3.93 |
+| | BO | 3.36 | 3.46 | 116 | 299 | 4.08 |
 | `playground00` | Baseline | 2.81 | 9.97 | 28.75 | 71.43 | 1.12 |
 | | GA / PSO / DE / GWO | 1.85–1.96 | 5.74–6.36 | 0.99–1.75 | 0.88–3.80 | 1.16–1.29 |
+| | BO | 1.86 | 5.85 | 1.02 | 0.77 | 1.25 |
 | `street00` | Baseline | 2.81 | 9.13 | 14.71 | 34.74 | 1.12 |
 | | GA / PSO / DE / GWO | 2.12–2.18 | 6.56–7.30 | 1.64–3.54 | 3.52–11.59 | 1.19–1.28 |
+| | BO | 2.07 | 6.71 | 1.92 | 6.28 | 1.29 |
 
 ### What the results show
 
-1. **Tuning makes the iNav-WHU filter bridge the outage.** At `THETA0` the 54–61 s outage ends 71 m (`playground00`) and 35 m (`street00`) off. The tuned filters end it 0.9–3.8 m and 3.5–11.6 m off, so the whole-drive RMSE_h falls from 6.58 to 1.83 m and from 3.94 to 2.04 m. That is 41 % and 36 % below the raw GPS (3.09 and 3.20 m with the sections). The price is small: outside the sections the tuned filters are 0.04–0.17 m worse than `THETA0` (1.16–1.29 against 1.12 m), which trusts the receiver's ~1 m fixes more.
+1. **Tuning makes the iNav-WHU filter bridge the outage.** At `THETA0` the 54–61 s outage ends 71 m (`playground00`) and 35 m (`street00`) off. The tuned filters end it 0.9–3.8 m and 3.5–11.6 m off, so the whole-drive RMSE_h falls from 6.58 to 1.83 m and from 3.94 to 2.04 m. Holding the last GPS fix, which is all GPS alone can do in real time, gives 9.74 and 10.16 m; the 3.09 and 3.20 m first quoted here interpolated through the outage with future data (`ISSUES.md` #1). The price is small: outside the sections the tuned filters are 0.04–0.17 m worse than `THETA0` (1.16–1.29 against 1.12 m), which trusts the receiver's ~1 m fixes more.
 2. **The noisy sections are smoothed.** In the 15 m section (GPS error about 17 m) the tuned iNav-WHU filters stay at 5.7–7.3 m, against 9.1–10.0 m at `THETA0`; in the 5 m section 1.9–2.2 m against 2.8 m. On ETH, GPS velocity keeps every filter at 3–5 m in both noisy sections, tuned or not.
-3. **NIS is consistent now.** With the optimizer score, every iNav-WHU optimizer ends at mean NIS 2.95–3.17 for 3, and ETH at 5.2–9.5 for 6. `THETA0` is overconfident on the degraded GPS (13–17 on iNav-WHU). The mean is over the whole drive. The filter is not told when the GPS degrades, so inside the 15 m section its NIS is still 58–65 on iNav-WHU and 99–235 on ETH, and it is slightly underconfident elsewhere to make up for it.
-4. **ETH's IMU cannot bridge 82 s.** Tuning cuts the outage drift from 7.4 km to 50–292 m and the whole-drive RMSE_h from 609 m to 16.5–53.5 m, but that is still well above the raw GPS (4.61 m). The result depends on the seed (± 7–16 m). GA and DE seed 2 end on the identical θ: both start from the same initial population for the same seed, found their best at evaluation 3, and never improved on it in the other 997. On ETH, the score is dominated by how the outage drift happens to fall, which the optimizers cannot steer well.
-5. **GWO and PSO lead.** GWO has the best mean optimizer score on all three datasets. PSO is within 0.003 (`playground00`) and 0.02 (`street00`) of it, has the smallest spread on `street00`, and converges fastest on iNav-WHU (156 and 183 evaluations to 99 %, against 365–673 for the others). DE is last on every dataset. On `playground00` all four are within 0.08 of each other in the score.
+3. **~~NIS is consistent now.~~ Not supported** (`ISSUES.md` #2). Every iNav-WHU optimizer ends at mean NIS 2.95–3.17 for 3, and ETH at 5.2–9.5 for 6, but that mean is what the score aims for. Split, the tuned iNav-WHU filters are about 10 times overconfident inside the noisy sections (NIS 30–36) and 30–75 times underconfident outside them (NIS 0.04–0.10). A constant R cannot be right for both.
+4. **ETH's IMU cannot bridge 82 s.** Tuning cuts the outage drift from 7.4 km to 50–292 m and the whole-drive RMSE_h from 609 m to 16.5–53.5 m, but that is still worse than holding the last GPS fix (9.30 m). The result depends on the seed (± 7–16 m), and on new noise draws the same θ give 68–367 m (`ISSUES.md` #3), so the ETH numbers describe one draw. GA and DE seed 2 end on the identical θ: both start from the same initial population for the same seed (fixed in version 2), found their best at evaluation 3, and never improved on it in the other 997. On ETH, the score is dominated by how the outage drift happens to fall, which the optimizers cannot steer well.
+5. **~~GWO and PSO lead the four evolutionary methods.~~ Only partly supported** (`ISSUES.md` #5, #6). GWO has the lowest mean score of the four on all three datasets, but with 5 seeds only DE's last place on `playground00` and PSO and GWO beating GA and DE on `street00` are significant, and the `street00` order changes on new noise draws. "PSO converges fastest" came from the metric: PSO's first candidate was random while the others started at `THETA0`; measured from the end of the first population, PSO is in the same range as the others.
 6. **The plausibility rule.** It discarded 4–5 fixes in each iNav-WHU run and 20–60 of ETH's 13,118.
-7. **Compute.** A seed takes 1.8 min on ETH and 12.2–12.9 min on iNav-WHU; the run took 9.75 h (`--plan` estimated 6.0 h).
+7. **Compute.** A seed takes 1.8 min on ETH and 12.2–12.9 min on iNav-WHU; the run took 9.75 h (`--plan` estimated 6.0 h). BO adds 59–85 s of surrogate work per seed, which is about +70 % on ETH and +9–10 % on iNav-WHU.
+8. **BO has the best mean on ETH and `playground00` and gets there sooner.** Its mean score is lowest on ETH (27.01, with less than half the others' spread) and on `playground00` (1.814); on `street00` it is third (2.073, behind GWO and PSO). At 1,000 evaluations it is significantly better than DE on every dataset and GA on `street00` (Mann-Whitney p ≤ 0.032), and not distinguishable from the rest. It gets to good scores sooner: at 300 evaluations its mean on `playground00` (1.858) is already about what the others reach at 1,000, significantly ahead of all four (p ≤ 0.016). Its fitted model also shows that `log_r_vel` does not affect the iNav-WHU score (length scale at its upper bound), as expected without GPS velocity. Held-out noise seeds and the review's caveats apply to BO as to the others ([`REVIEW.md`](REVIEW.md)).
 
 ### Graphs
 
@@ -370,7 +401,7 @@ One map per filter, with the three sections marked on the ground truth; `map.htm
 
 ## Reference results
 
-Whole-flight horizontal RMSE against ground truth (`python run_baseline.py`):
+Whole-flight horizontal RMSE against ground truth (`python run_baseline.py`), on the clean ETH flight (no degraded sections), measured before version 2; raw GPS here is interpolated between fixes, which with no outage differs from the held value only by the lag between fixes:
 
 | Source | RMSE_h | vs raw GPS | RMSE_v | RMSE_3D | Mean NIS (expected 6) |
 |---|---|---|---|---|---|
@@ -511,19 +542,21 @@ where $N$ is every ground-truth sample in the flight. Vertical RMSE, 3D RMSE and
 
 ### Decision vector
 
-Seven values, each $\log_{10}$ of a variance or noise density:
+Seven values, each $\log_{10}$ of a variance or noise density (the `THETA0` column is ETH's; every dataset has its own, see [Per-dataset THETA0](#per-dataset-theta0)):
 
-| Index | Name | Fills | `THETA0` | Bounds | Units of the variance |
+| Index | Name | Fills | `THETA0` (ETH) | Bounds | Units of the variance |
 |---|---|---|---|---|---|
-| 0 | `log_q_acc` | $q_{acc}$, accelerometer white noise | 0.2 | ±3 | (m/s²)²·s |
-| 1 | `log_q_gyro` | $q_{gyro}$, gyroscope white noise | −3 | ±3 | (rad/s)²·s |
-| 2 | `log_q_ba` | $q_{ba}$, accelerometer bias random walk | −5 | ±3 | (m/s²)²/s |
-| 3 | `log_q_bg` | $q_{bg}$, gyroscope bias random walk | −8 | ±3 | (rad/s)²/s |
-| 4 | `log_r_xy` | GPS horizontal position | 1.0 | ±2 | m² |
-| 5 | `log_r_z` | GPS vertical position | 1.5 | ±2 | m² |
-| 6 | `log_r_vel` | GPS velocity | 0.0 | ±2 | (m/s)² |
+| 0 | `log_q_acc` | $q_{acc}$, accelerometer white noise | 0.2 | ±4 | (m/s²)²·s |
+| 1 | `log_q_gyro` | $q_{gyro}$, gyroscope white noise | −3 | ±4 | (rad/s)²·s |
+| 2 | `log_q_ba` | $q_{ba}$, accelerometer bias random walk | −5 | ±4 | (m/s²)²/s |
+| 3 | `log_q_bg` | $q_{bg}$, gyroscope bias random walk | −8 | ±4 | (rad/s)²/s |
+| 4 | `log_r_xy` | GPS horizontal position | 1.0 | ±3 | m² |
+| 5 | `log_r_z` | GPS vertical position (searched only if the GPS gives altitude) | 1.5 | ±3 | m² |
+| 6 | `log_r_vel` | GPS velocity (searched only if the GPS gives velocity: ETH yes, iNav-WHU no) | 0.0 | ±3 | (m/s)² |
 
-Where `THETA0` comes from: the accelerometer norm has a standard deviation of 4.1 m/s² at 10 Hz (vibration and aliasing), giving $4.1^2 \times 0.1 \approx 1.6$; gyroscope noise of about 0.1 rad/s gives $10^{-3}$; GPS position noise of 3 m and 6 m; GPS velocity variance of about 1 (m/s)², as logged in `s_variance`. The two bias values are order-of-magnitude choices. `LOWER_TIGHT` and `UPPER_TIGHT` halve the bounds. In 48 random points inside the full bounds, no run diverged.
+Where `THETA0` comes from: the accelerometer norm has a standard deviation of 4.1 m/s² at 10 Hz (vibration and aliasing), giving $4.1^2 \times 0.1 \approx 1.6$; gyroscope noise of about 0.1 rad/s gives $10^{-3}$; GPS position noise of 3 m and 6 m; GPS velocity variance of about 1 (m/s)², as logged in `s_variance`. The two bias values are order-of-magnitude choices. `LOWER_TIGHT` and `UPPER_TIGHT` halve the bounds. In 48 random points inside the version-1 bounds (± 3 / ± 2), no run diverged; a diverged run scores `PENALTY` and is simply never chosen.
+
+**The tuned values are effective values, not sensor noise figures** (`ISSUES.md` #9). In version 1, runs with equal RMSE_h (± 0.03 m) on `playground00` had `log_q_acc` from −8.4 to −4.7 and `log_r_z` from 0.53 to 2.17, and BO's GP gave `log_q_acc` a length scale of 5 there, wider than the whole search range: the score barely depends on it. The tuned Q and R absorb what the model leaves out (time-correlated GNSS error, the degraded sections, IMU errors). `summary/parameter_spread.md` shows, for every dataset, how far apart the parameters of all runs within 5 % of the best score lie, and how many sit on a bound.
 
 ### Canonical fitness
 
@@ -545,11 +578,12 @@ optimizer score  (ekf.tuning.objective_value)
 
 $$\text{optimizer score}(\theta) = \text{RMSE}_{h,\text{whole}} \cdot \left(1 + w \left|\log_{10}\frac{\overline{\text{NIS}}}{\text{dof}}\right|\right)$$
 
-`dof` is the number of GPS channels the filter uses (`ekf.nis_dof`), the mean NIS of a consistent filter. The log treats over- and underconfidence alike: NIS = dof × 10 and dof / 10 both multiply RMSE_h by 1 + w. `w` is `ekf.tuning.OBJECTIVE["nis_weight"]`, set by `main.py` per scenario (`NIS_WEIGHT`): 1 for `outages`; 0 would make the score RMSE_h alone. Every run records both measures apart (`rmse_h`, `mean_nis`, `nis_consistency` = |log10(NIS/dof)|) next to the score (`fitness`) and `nis_weight` in `runs.csv`. [The optimizer score](#the-optimizer-score) works through an example.
+`dof` is the number of GPS channels the filter uses (`ekf.nis_dof`), the mean NIS of a consistent filter. The log treats over- and underconfidence alike: NIS = dof × 10 and dof / 10 both multiply RMSE_h by 1 + w. `w` is `ekf.tuning.OBJECTIVE["nis_weight"]`, set by `main.py` per scenario (`NIS_WEIGHT`): 1 for `outages`; 0 would make the score RMSE_h alone. Every run records both measures apart (`rmse_h`, `mean_nis`, `nis_consistency` = |log10(NIS/dof)|) next to the score (`fitness`) and `nis_weight` in `runs.csv`, and the mean NIS split between the GPS updates inside the degraded sections and the rest of the drive (`mean_nis_degraded`, `mean_nis_clean`, `ekf.nis_split`; the sections come from the dataset's `meta.json`, and the filter itself is never told about them). [The optimizer score](#the-optimizer-score) works through an example.
 
 A run that diverges scores `PENALTY = 10⁶`, above any run that does not: a run counts as diverged when a position passes `MAX_POSITION = 10⁶` m. The old penalty, 1000 m, ranked a diverged run above a long ETH outage drift. The baseline `THETA0` and every optimizer (GA, PSO, DE, GWO and any later one) are scored by this function. Optimizers do not reimplement it; they call it through `FitnessTracker` (`ekf.make_cost_fn`), which:
 
 - counts evaluations and stops at `max_evals` (`BudgetExhausted` for single calls; `evaluate_many` scores only what still fits),
+- exposes only the dataset's active parameters (`lower`, `upper`, `theta0`, `names`), holds the others at `THETA0`, and records the full 7-value θ,
 - clips candidates to the bounds,
 - records each evaluation's score $S_k$, the best-so-far $S^*(k)$ and elapsed time after every evaluation,
 - can score a population in parallel (`n_workers`), recording results in population order, so the count and the curve are the same as in a serial run,
@@ -567,9 +601,9 @@ GPU backend:     [200 candidates] -> batched EKF -> [200 fitness values]
 
 Only the candidate dimension is batched. The time recursion is the reference loop unchanged: the same IMU predictions, the same GPS updates in the same order, quaternion normalisation after each, and the same divergence checks. Each candidate keeps its own state, covariance, $Q_c$ and $R$. All arithmetic is float64. The small quaternion matrices come from constant matrices built from the reference helpers in `filter.py`, so both backends use the same functions. Each IMU step (prediction plus 0, 1 or 2 GPS updates) is recorded once as a CUDA graph and replayed, which removes Python overhead from the 27 048-step loop.
 
-**Equivalence.** `ekf.gpu.compare_with_cpu(data, thetas)` scores the same candidates with both backends; the accepted tolerance is `TOL_RMSE = 1e-6` (on the optimizer score and every RMSE; absolute up to 1, relative above) and `TOL_NIS_REL = 1e-6`. On the RTX 4060, for GA seed 1's first generation on ETH (200 candidates, in an earlier run), 195 candidates agreed to better than $10^{-12}$ m. The largest fitness difference was $7.4 \times 10^{-8}$ m, for a strongly overconfident candidate (mean NIS 110) whose ill-conditioned updates amplify rounding. The largest relative difference in mean NIS was $7.6 \times 10^{-9}$. A candidate that diverges fails on both backends and scores `PENALTY`. `main.py` repeats this check on every dataset before any optimizer runs (`results/<dataset>/validation/`).
+**Equivalence.** `ekf.gpu.compare_with_cpu(data, thetas)` scores the same candidates with both backends; the accepted tolerance is `TOL_RMSE = 1e-6` (on the optimizer score and every RMSE; absolute up to 1, relative above) and `TOL_NIS_REL = 1e-6`. On the RTX 4060, for GA seed 1's first generation on ETH (200 candidates, in an earlier run), 195 candidates agreed to better than $10^{-12}$ m. The largest fitness difference was $7.4 \times 10^{-8}$ m, for a strongly overconfident candidate (mean NIS 110) whose ill-conditioned updates amplify rounding. The largest relative difference in mean NIS was $7.6 \times 10^{-9}$. A candidate that diverges fails on both backends and scores `PENALTY`. `main.py` repeats this check on every dataset before any optimizer runs (`results/<dataset>/validation/`), leaving out candidates that the shifted-start test finds chaotic (step 2 of [Running everything](#running-everything)); the wider version-2 bounds contain more of them.
 
-**Reported values always come from the reference.** `run_summary` re-scores the final best theta with the filterpy filter on the CPU. The GPU only drives the search. `best_fitness_search` is the value the search saw and `search_vs_final_diff` shows the (rounding-level) difference.
+**Reported values always come from the reference.** `run_summary` re-scores the final best theta with the filterpy filter on the CPU. The GPU only drives the search. `best_fitness_search` is the value the search saw and `search_vs_final_diff` shows the (rounding-level) difference. If it exceeds the tolerance, the best θ is chaotic and the search may have picked it on a lucky draw: `main.py` prints a warning and records `best_reproducible: false` for that seed in the manifest. In version 1 the largest difference was 5 × 10⁻⁸.
 
 **Speed.** One batch of 200 candidates takes about 15 s on an RTX 4060 Laptop GPU, about 0.07 s per evaluation against about 7 s for one CPU evaluation.
 
@@ -586,10 +620,10 @@ Recorded run (IMU, GPS, ground truth)
 
 ### Rules for a fair comparison
 
-- Same parameterization (`THETA_NAMES`), same bounds (`LOWER`, `UPPER`, centred on the dataset's `THETA0`), same fitness (`make_cost_fn`) and same budget (`max_evals`) for every optimizer.
-- Starting population: `np.random.default_rng(seed).uniform(lower, upper, (n_pop, n_dim))`. GA, DE and GWO put `THETA0` in as one member of the first population; PSO does not.
+- Same parameterization (`THETA_NAMES`, the dataset's active parameters), same bounds (`LOWER`, `UPPER`, centred on the dataset's `THETA0`), same fitness (`make_cost_fn`) and same budget (`max_evals`) for every optimizer.
+- Starting population: uniform in the bounds from the run's own stream, `ekf.optimizer_rng(name, seed)`, with `THETA0` as one member of the first population for every optimizer (BO: `THETA0` plus a Latin hypercube of 99 points). The streams are independent across optimizers, so their runs are independent samples.
 - Budget: every fitness call counts, including the first population. Stop as soon as `n_evals` reaches `max_evals`.
-- Seeds are fixed and recorded, so every run can be reproduced.
+- Seeds are fixed and recorded, so every run can be reproduced. Every row records `benchmark_version`.
 - Each run is written with `run_summary` and `save_run`, so every optimizer produces the same files: `runs.csv` (one row per seed) and `convergence_seed<seed>.csv` in `results/<dataset>/<NAME>/`.
 - Each optimizer branch puts its settings (population size, budget, seeds and algorithm-specific values) in its own config file.
 
@@ -615,11 +649,11 @@ reported as `delta_vs_baseline` and `improvement_vs_baseline_pct`, and
 
 $$\Delta\text{RMSE}_{GPS} = \text{RMSE}_{optimized} - \text{RMSE}_{GPS}$$
 
-reported as `delta_vs_gps`.
+reported as `delta_vs_gps`, where $\text{RMSE}_{GPS}$ holds the last fix received (`ekf.gps_rmse`, causal). The interpolated value of version 1 is kept as `rmse_gps_interp`; it is not a reference a real system could reach.
 
-An optimizer that improves on the baseline EKF but has $\Delta\text{RMSE}_{GPS} > 0$ is still worse than raw GPS and is not described as improving overall navigation. Secondary diagnostics: `rmse_v`, `rmse_3d`, `mean_nis`.
+An optimizer that improves on the baseline EKF but has $\Delta\text{RMSE}_{GPS} > 0$ is still worse than raw GPS and is not described as improving overall navigation. Secondary diagnostics: `rmse_v`, `rmse_3d`, `mean_nis`, `mean_nis_degraded`, `mean_nis_clean`.
 
-**NIS.** The GPS measurement is $z = [p_x, p_y, p_z, v_x, v_y, v_z]^\top$, so $m = 6$ (`NIS_DOF`). A correctly specified filter has $E[\text{NIS}] \approx 6$. Values well below 6 mean the filter is underconfident and values well above 6 mean it is overconfident. A filter that copies GPS can have low RMSE with NIS far from 6, so NIS is read alongside RMSE.
+**NIS.** On ETH the GPS measurement is $z = [p_x, p_y, p_z, v_x, v_y, v_z]^\top$, so $m = 6$; on iNav-WHU it is position only, $m = 3$ (`ekf.nis_dof(data)`). A correctly specified filter has $E[\text{NIS}] \approx m$. Values well below $m$ mean the filter is underconfident and values well above $m$ mean it is overconfident. A filter that copies GPS can have low RMSE with NIS far from $m$, so NIS is read alongside RMSE, and split inside and outside the degraded sections, because the score itself pushes the whole-drive mean to $m$.
 
 ### Robustness (not part of the results)
 
@@ -648,7 +682,7 @@ For each run, the best-so-far fitness after every evaluation is recorded:
 
 $$S^*(k) = \min_{i \le k} S_i$$
 
-The convergence curve, the best-so-far optimizer score against evaluation count $k$, is the primary representation and is plotted for every optimizer and seed. As a single number, `evals_to_converge` is the first $k$ at which the run has made 99 % of its total improvement from $S^*(1)$ to $S^*(N)$; `evals_to_best` is the $k$ of the final best. Two optimizers with the same final RMSE can differ widely here.
+The convergence curve, the best-so-far optimizer score against evaluation count $k$, is the primary representation and is plotted for every optimizer and seed. `summary/convergence_table.md` samples it at $k$ = 100, 200, 300, 500 and 1,000, with a Mann-Whitney test against the lowest mean at each $k$. As a single number, `evals_to_converge` is the first $k \ge 100$ at which the run has made 99 % of its improvement from $S^*(100)$ to $S^*(N)$; $k = 100$ is the end of every optimizer's first population (`converge_from_k`). Version 1 measured from $S^*(1)$, which made the result depend on whether the first candidate happened to be `THETA0` ("PSO converges fastest", `ISSUES.md` #5). `evals_to_best` is the $k$ of the final best; a run whose best comes in the last fifth of the budget is still improving.
 
 ### 3. Computational cost
 
@@ -660,6 +694,21 @@ Every optimizer gets the same `max_evals`, so $N_{eval}$ is the same for all of 
 
 Secondary, hardware-dependent measures: $T_{total}$ (`t_total`, wall-clock seconds for the run), $T_{eval} = T_{total}/N_{eval}$ (`t_eval`), and $T_{obj}$ (`t_objective`, time inside the objective only; `t_objective_per_eval`). Wall-clock values are only comparable when measured on one machine with the same `backend` and `n_workers`.
 
+### Out-of-sample check
+
+The optimizers tune on one recording with one draw of the section noise, so a result on that same data says how well they fit it, not how well the tuned values work. `held_out.py` (run last by `main.py`) takes the final θ of every seed of every optimizer, and the baseline, and scores it, without re-tuning and on the filterpy reference, on:
+
+- **new noise:** the same drive with the same three sections and new noise in the two noisy ones (`<source>_outages_s1`, `_s2`, `_s3`);
+- **the other drive** (iNav-WHU only): `playground00`'s θ on `street00` and the reverse, same sensors, a different route.
+
+Scenario `rig` has no degraded copies, so it gets only the other-drive check: each car's θ on the other two cars, and the optimizers are ranked on the mean over those two (`python held_out.py --scenario rig` re-scores it on its own).
+
+For each seed the score is averaged over the three new draws; the optimizers are ranked on that mean, with a two-sided Mann-Whitney test against the best (`summary/held_out.md`). In version 1 (checked by hand in `REVIEW.md` §5), ETH's best θ went from 16–21 m on the tuning draw to 68–367 m on new draws, the `street00` ranking changed, and θ tuned on one iNav-WHU drive scored 3.1–4.6 m on the other against about 2.0 m for that drive's own tuning.
+
+### Statistics
+
+Every comparison between optimizers is a two-sided Mann-Whitney U test on the per-seed values (10 seeds each, independent streams), which assumes neither normality nor equal spread. `summary/significance.md` gives every pair per dataset, with Holm-adjusted p-values over the 10 pairs of a dataset. With 10 against 10 the smallest possible p is $1.1 \times 10^{-5}$ (with 5 against 5 it was 0.008).
+
 ### Result table
 
 Every run produces a row with these values, so the comparison can be laid out as:
@@ -667,7 +716,7 @@ Every run produces a row with these values, so the comparison can be laid out as
 | Optimizer | Whole-flight RMSE_h | vs baseline | vs GPS | Mean NIS | Evals to converge | N_eval | T_total | T_eval |
 |---|---|---|---|---|---|---|---|---|
 | Baseline | from `results/<dataset>/baseline/runs.csv` | – | | | – | 1 | – | – |
-| GA, PSO, DE, GWO | from `results/<dataset>/<NAME>/runs.csv` | | | | | | | |
+| GA, PSO, DE, GWO, BO | from `results/<dataset>/<NAME>/runs.csv` | | | | | | | |
 
 ## Results layout
 
@@ -679,8 +728,8 @@ Every run produces a row with these values, so the comparison can be laid out as
 | `results/<scenario>/<dataset>/baseline/` | `THETA0` through the same fitness: `runs.csv`, `convergence_seed0.csv` |
 | `results/<scenario>/<dataset>/<OPT>/` | `runs.csv` (one row per seed), `convergence_seed<s>.csv` (every evaluation: k, generation, fitness, best-so-far, time, θ), `incumbents_seed<s>.csv` (mean NIS of every best-so-far θ), and the PSO, DE and GWO live logs |
 | `results/<scenario>/<dataset>/` | `results_table.md`/`.csv`, `convergence.png`, `map.png`, `map.html` |
-| `results/<scenario>/<dataset>/` (`outages`) | `sections.md`/`.csv`/`.png`: the filters in each degraded GPS section |
-| `results/<scenario>/summary/` | `results_table.md`/`.csv` (all datasets), `best_values.md`/`.csv` (best seed, lowest optimizer score, per optimizer and dataset, with θ), `convergence.png`, `accuracy_vs_convergence.png`, `accuracy_vs_nis.png` |
+| `results/<scenario>/<dataset>/` (`outages`) | `sections.md`/`.csv`/`.png`: the filters in each degraded GPS section; `held_out.csv`: every tuned θ on new noise and the other drive |
+| `results/<scenario>/summary/` | `results_table.md`/`.csv` (all datasets), `best_values.md`/`.csv` (best seed, lowest optimizer score, per optimizer and dataset, with θ), `significance.md` (pairwise Mann-Whitney, Holm-corrected), `convergence_table.md` (score at fixed $k$), `parameter_spread.md` (identifiability), `held_out.md`/`.csv`/`.png` (out-of-sample ranking), `convergence.png`, `accuracy_vs_convergence.png`, `accuracy_vs_nis.png` |
 | `results/<scenario>/main.log`, `results/<scenario>/main_manifest.json` | Console output and per-session record |
 
 `<scenario>` is `outages` or `rig`. `<dataset>` is `eth_outages_s0`, `inavwhu/playground00_outages_s0` or `inavwhu/street00_outages_s0` in `outages`, and `rig/carA`, `rig/carB` or `rig/carC` in `rig`. The `summary/` folder of `outages` also has `sections.md`/`.csv`/`.png` over every dataset.
@@ -700,7 +749,7 @@ git commit -m "Add main.py results"
 git switch main
 ```
 
-The largest files are the convergence curves (1,000 rows per seed) and the PSO, DE and GWO live logs (5,000 rows per optimizer and dataset), all well under GitHub's 50 MB recommendation.
+The largest files are the convergence curves (1,000 rows per seed) and the PSO, DE, GWO and BO live logs (5,000 rows per optimizer and dataset), all well under GitHub's 50 MB recommendation.
 
 ## Data
 
@@ -783,9 +832,9 @@ Measured on these datasets, in order of importance:
    | `playground00` | 1.116 | 1.114 | 0.043 |
 
    An IMU can only help with the fast part, so the best possible gain over raw GNSS is about 0.16 m on ETH and about 0.01 m on iNav-WHU. A fine grid of Q and R on `street00` reaches 1.0359 m against 1.0338 m raw, and on `playground00` 1.107 m against 1.117 m.
-2. **`THETA0` and its bounds were built for the ETH sensor.** Measured on the iNav-WHU static start, the white-noise densities are log10 q_acc ≈ −5.6 and −5.4 and log10 q_gyro ≈ −8.9 and −8.4, against `THETA0`'s 0.2 and −3. The search bounds (`THETA0` ± 3) stop at −2.8 and −6, so no optimizer can reach the sensor-consistent region. With `THETA0` the filter's mean NIS is about 0 against an expected 3: it is a GNSS follower.
+2. **`THETA0` and its bounds were built for the ETH sensor (fixed since).** When this was measured, every dataset used ETH's `THETA0` and bounds. On the iNav-WHU static start the white-noise densities are log10 q_acc ≈ −5.6 and −5.4 and log10 q_gyro ≈ −8.9 and −8.4, against ETH's 0.2 and −3, and the bounds (± 3) stopped at −2.8 and −6, so no optimizer could reach the sensor-consistent region; with ETH's `THETA0` the filter's mean NIS was about 0 against an expected 3. `ekf.load_data` now gives each dataset its own `THETA0` from its sensors and centres the bounds on it ([Per-dataset THETA0](#per-dataset-theta0)), so this no longer applies.
 3. **Trusting the IMU makes the result worse.** The GNSS error is time-correlated (autocorrelation 0.95 at a 10 s lag), but the filter treats each fix as independent. With sensor-consistent Q the filter absorbs the GNSS drift into its attitude and bias states: 1.606 m on `street00`. In a 32-point sweep the RMSE always improved with larger Q and smaller R, ending at the corner where the filter ignores the IMU.
-4. **Local gravity does not matter.** The IMU reads 9.792 m/s² against the filter's 9.80665; the result is identical to three decimals either way.
+4. **Local gravity does not matter, and neither does ETH's low accelerometer reading.** On iNav-WHU the IMU reads 9.792 m/s² against the filter's 9.80665; the result is identical to three decimals either way. ETH's accelerometer reads less: 9.03 m/s² over the first second at rest and 9.26 m/s² averaged over the flight, varying with the phase of flight (hover 9.40, cruise 9.36, turn 9.62), so it is not a clean scale factor. Correcting it as one (× 1.0589, so the flight average reads g) moves the `THETA0` error from 609.3 to 603.3 m. Over THETA0 and 199 random candidates in the version-2 bounds, it improves the best score from 224 to 200 but worsens that candidate's RMSE_h from 157 to 164 m; in the version-1 bounds it worsened the best RMSE_h from 52.5 to 76.6 m. Neither change is consistent, and both are small against the 212 m (1 σ per axis) the accelerometer's white noise alone predicts over the 82 s outage (`analysis/eth_accelerometer.py`, `ISSUES.md` #10).
 5. **The large ETH errors are not jumps.** Errors of 15 to 25 m at about 450, 1,350 and 2,030 s are slow GNSS excursions during hover, where position and velocity drift together. The filter's normalised innovation stays below 11, so no innovation test sees them. 1.6 % of the ETH samples (errors above 10 m) carry 28.5 % of the squared error.
 
 The filter itself checks out against the iNav-WHU truth: with `THETA0` its attitude stays within about 1° over the run and its velocity error is 0.07 m/s, so there is no frame or sign error.
@@ -825,12 +874,14 @@ A chi-square gate on each fix is implemented (`OPTIONS["gate"]`, with a timeout 
 
 ## Known limits
 
-1. **Single flight.** Calibration uses the complete ETH Zurich flight and there is no independent flight for validation. Results show how well each optimizer calibrates Q/R for this flight under a fixed budget, not how the tuned values generalize to other flights. The perturbation tests are not a substitute for an independent flight.
-2. **GPS bias.** Ground truth differs from GPS by a slowly varying offset that no GPS–IMU filter can observe, which caps how far any tuning can get below raw GPS.
-3. **RMSE alone can favour following GPS.** Very large process noise makes the filter copy GPS. Read `mean_nis` (consistent ≈ 6) alongside RMSE.
-4. **Sensor-log breaks** at t = 774.49, 1772.16 and 2616.03 s, where GPS jumps by 4–13 m (`is_jump`). The filter takes a few seconds to recover. An optional gate exists but is off, because it hurts; the largest ETH errors are slow excursions, not these jumps (see [Results on other datasets](#results-on-other-datasets)).
-5. **Ground-truth timing** is a fit, good to about ±0.3 s over most of the flight; the last 102 rows (`stretch` 3) are less certain.
-6. **10 Hz IMU.** The IMU log is sparse and heavily aliased, so the accelerometer noise density is large and the prediction is weak between fixes.
-7. **Wall-clock time** depends on the machine, the `backend` and `n_workers`; compare optimizers on $N_{eval}$ and on convergence curves first.
-8. **Other datasets.** Each dataset now gets its own `THETA0` from its sensors, but only `q_acc`, `q_gyro`, `r_xy` and `r_z` are measured; the bias random walks and `r_vel` keep the ETH values. The iNav-WHU sequences are about 10 times longer than ETH in IMU steps, so a candidate costs about 7 times as much on the GPU; that is why the budget is 1,000 evaluations per seed.
-9. **Synthetic GPS noise.** The noise is white, per fix, on one seed (0), and the optimizers tune on that one realisation. `make_noisy_gps.py --seed 1 2 3` writes held-out copies to check a tuned theta against.
+1. **Tuned on one drive at a time.** Each dataset is tuned on its own complete recording, so the main results show how well each optimizer calibrates Q/R for that drive under a fixed budget. The [out-of-sample check](#out-of-sample-check) scores the tuned values on new noise draws of the same drive and, for iNav-WHU, on the other drive; there is no second ETH flight, so ETH's θ are only checked on new noise. The perturbation tests are not a substitute for an independent flight.
+2. **GPS bias.** Ground truth differs from GPS by a slowly varying offset that no GPS–IMU filter can observe, which caps how far any tuning can get below raw GPS outside the degraded sections.
+3. **RMSE alone can favour following GPS.** Very large process noise makes the filter copy GPS. Read the mean NIS (consistent ≈ dof) alongside RMSE.
+4. **Constant Q and R cannot be consistent in both good and degraded GPS.** This is the design under study: Q and R are set once and the filter is not told when the GPS degrades. With one R, the filter is either overconfident in the noisy sections or underconfident everywhere else; the tuned filters do both and average to the target NIS (`mean_nis_degraded` against `mean_nis_clean`). An adaptive or time-varying R (from the receiver's reported σ, or innovation-based) would address it, but it changes the filter being tuned, so it is future work rather than part of this benchmark (`ISSUES.md` #11).
+5. **ETH's IMU cannot bridge an 82 s outage.** At 10 Hz with aliased vibration, the accelerometer's white noise alone integrates to about 212 m (1 σ per axis) over the outage, which matches the 50–300 m the tuned filters drift. Its low specific force (9.03 m/s² at rest) is not the cause: correcting it as a scale factor has no consistent effect (item 4 of [Why the EKF cannot do much better than GNSS](#why-the-ekf-cannot-do-much-better-than-gnss), `ISSUES.md` #10). ETH results are therefore dominated by the outage and change with each noise draw.
+6. **Sensor-log breaks** at t = 774.49, 1772.16 and 2616.03 s, where ETH's GPS jumps by 4–13 m (`is_jump`). The filter takes a few seconds to recover. An optional gate exists but is off, because it hurts; the largest ETH errors are slow excursions, not these jumps (see [Results on other datasets](#results-on-other-datasets)).
+7. **Ground-truth timing** of ETH is a fit, good to about ±0.3 s over most of the flight; the last 102 rows (`stretch` 3) are less certain.
+8. **10 Hz IMU (ETH).** The IMU log is sparse and heavily aliased, so the accelerometer noise density is large and the prediction is weak between fixes.
+9. **Wall-clock time** depends on the machine, the `backend` and `n_workers`; compare optimizers on $N_{eval}$ and on convergence curves first. Version 2 runs every optimizer on the same GPU; in version 1 BO ran on a slower one.
+10. **`THETA0` is partly borrowed.** Each dataset gets its own `THETA0` from its sensors, but only `q_acc`, `q_gyro`, `r_xy` and `r_z` are measured; the bias random walks and `r_vel` keep the ETH values. The iNav-WHU sequences are about 10 times longer than ETH in IMU steps, so a candidate costs about 7 times as much on the GPU; that is why the budget is 1,000 evaluations per seed.
+11. **Synthetic GPS noise.** The noise is white, per fix. The optimizers tune on one realisation (seed 0); the out-of-sample check uses seeds 1–3.

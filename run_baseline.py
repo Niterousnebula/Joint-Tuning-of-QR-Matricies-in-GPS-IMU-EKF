@@ -50,10 +50,11 @@ def main(dataset, out_dir=None, allow_unready=False, init_heading=None, gate=Non
           f"GPS channels {ekf.measurement_channels(data).tolist()} (e n u ve vn vu = 0..5)")
     t_true, p_true, motion = data["t_true"], data["p_true"], data["motion"]
 
-    # Raw GPS reference, reported separately from the EKF
+    # Raw GPS reference, reported separately from the EKF. The CSV below interpolates between fixes (for
+    # plotting); the reference RMSE holds the last fix received, which is causal (ekf.gps_rmse).
     gps_err = ekf.position_errors(data["t_gps"], data["p_gps"], t_true, p_true)
     gps_err_h = np.hypot(gps_err[:, 0], gps_err[:, 1])
-    rmse_gps = ekf.rmse(gps_err_h)
+    rmse_gps = ekf.gps_rmse(data)
     pd.DataFrame({"t": t_true,
                   "gps_e": p_true[:, 0] + gps_err[:, 0], "gps_n": p_true[:, 1] + gps_err[:, 1],
                   "gps_u": p_true[:, 2] + gps_err[:, 2],
@@ -81,7 +82,8 @@ def main(dataset, out_dir=None, allow_unready=False, init_heading=None, gate=Non
     pd.DataFrame(error_summary(gps_err_h, motion, "gps") + error_summary(base_err_h, motion, "baseline")
                  ).to_csv(out_dir / "ekf_error_comparison.csv", index=False)
 
-    print(f"Raw GPS             RMSE_h whole flight {rmse_gps:.3f} m (reference, no filter)")
+    print(f"Raw GPS             RMSE_h whole flight {rmse_gps:.3f} m (reference, no filter, last fix held; "
+          f"{ekf.gps_rmse_interp(data):.3f} m interpolated between fixes)")
     print(f"Baseline EKF THETA0 RMSE_h whole flight {row['rmse_h']:.3f} m   "
           f"(vs GPS {row['delta_vs_gps']:+.3f} m)")
     print(f"  secondary: RMSE_v {row['rmse_v']:.3f} m, RMSE_3D {row['rmse_3d']:.3f} m, "

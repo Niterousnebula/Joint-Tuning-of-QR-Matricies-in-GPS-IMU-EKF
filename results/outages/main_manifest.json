@@ -826,6 +826,364 @@
       },
       "finished": "2026-11-22T10:50:36",
       "wall_clock_s": 35096.7861099
+    },
+    {
+      "started": "2026-11-30T00:09:15",
+      "scenario": "outages",
+      "smoke": false,
+      "datasets": [
+        "eth_outages_s0",
+        "inavwhu/playground00_outages_s0",
+        "inavwhu/street00_outages_s0"
+      ],
+      "optimizers": [
+        "BO"
+      ],
+      "git": {
+        "branch": "bo",
+        "commit": "78221931bc25ae7552b7330f8f72104a5d936648",
+        "dirty": false
+      },
+      "environment": {
+        "python": "3.10.12",
+        "numpy": "2.2.6",
+        "torch": "2.14.1+cu126",
+        "cuda": "12.6",
+        "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU"
+      },
+      "filter_options": {
+        "gate": false,
+        "gate_p": 0.001,
+        "gate_timeout_s": 5.0,
+        "plausibility": true,
+        "max_speed_ms": 6.0,
+        "plausible_m": 25.0,
+        "init_heading": true
+      },
+      "objective": {
+        "nis_weight": 1.0
+      },
+      "configs": {
+        "BO": {
+          "BACKEND": "gpu",
+          "EI_XI": 0.01,
+          "FAILED_PENALTY_LOG": 1.0,
+          "GP_RESTARTS": 3,
+          "LENGTH_SCALE_BOUNDS": [
+            0.01,
+            20.0
+          ],
+          "LOCAL_SIGMAS": [
+            0.01,
+            0.03,
+            0.1
+          ],
+          "LOCAL_TOP_K": 10,
+          "LOG_FILE": "bo_log.csv",
+          "MAX_EVALS": 1000,
+          "NOISE_VAR_BOUNDS": [
+            1e-06,
+            1.0
+          ],
+          "N_WORKERS": 1,
+          "OUTPUT_DIR": "results/BO",
+          "POOL_GLOBAL": 2048,
+          "POOL_LOCAL": 3072,
+          "POPULATION_SIZE": 100,
+          "SEEDS": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "SIGNAL_VAR_BOUNDS": [
+            0.01,
+            100.0
+          ]
+        }
+      },
+      "budget_override": null,
+      "datasets_done": {
+        "eth_outages_s0": {
+          "theta0": {
+            "log_q_acc": 0.2,
+            "log_q_gyro": -3.0,
+            "log_q_ba": -5.0,
+            "log_q_bg": -8.0,
+            "log_r_xy": 1.0,
+            "log_r_z": 1.5,
+            "log_r_vel": 0.0
+          },
+          "validation": {
+            "n_candidates": 24,
+            "n_failed_cpu": 0,
+            "n_unstable_excluded": 0,
+            "nis_unstable": 1000.0,
+            "max_diff_fitness_unstable": 0.0,
+            "ok_flags_agree": true,
+            "max_diff_fitness": 3.055970410059672e-08,
+            "max_diff_rmse_h": 1.7059505807992537e-08,
+            "max_diff_rmse_v": 1.262839077753597e-08,
+            "max_diff_rmse_3d": 2.0915422282996587e-08,
+            "max_reldiff_mean_nis": 1.5502897424721414e-11,
+            "tol_rmse": 1e-06,
+            "tol_nis_rel": 1e-06,
+            "t_cpu": 33.82131709999885,
+            "t_gpu": 6.7766649999994115,
+            "cpu_workers": 12,
+            "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+            "torch": "2.14.1+cu126",
+            "max_scaled_diff": 2.6374411077157467e-11,
+            "passed": true,
+            "max_diff_tracker_vs_cpu": 1.7968605491156282e-11,
+            "optimizer": "GA",
+            "seed": 1,
+            "generation": 1
+          },
+          "baseline": {
+            "rmse_h": 609.2944469651437,
+            "rmse_gps": 4.611514165763274
+          },
+          "optimizers": {
+            "BO": {
+              "seeds_run": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "search_s": 1496.469420028,
+              "incumbents_s": 11.007659156000045,
+              "checks": [
+                {
+                  "seed": 1,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                },
+                {
+                  "seed": 2,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                },
+                {
+                  "seed": 3,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                },
+                {
+                  "seed": 4,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                },
+                {
+                  "seed": 5,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                }
+              ]
+            }
+          },
+          "wall_clock_s": 1507.6874462770002
+        },
+        "inavwhu/playground00_outages_s0": {
+          "theta0": {
+            "log_q_acc": -5.398056690409529,
+            "log_q_gyro": -8.320327044699559,
+            "log_q_ba": -5.0,
+            "log_q_bg": -8.0,
+            "log_r_xy": -0.21857815945138093,
+            "log_r_z": 0.3009621123848342,
+            "log_r_vel": 0.0
+          },
+          "validation": {
+            "n_candidates": 24,
+            "n_failed_cpu": 0,
+            "n_unstable_excluded": 0,
+            "nis_unstable": 1000.0,
+            "max_diff_fitness_unstable": 0.0,
+            "ok_flags_agree": true,
+            "max_diff_fitness": 8.845122607681333e-07,
+            "max_diff_rmse_h": 3.1586610305112117e-07,
+            "max_diff_rmse_v": 4.987885660057145e-09,
+            "max_diff_rmse_3d": 3.1509583919842044e-07,
+            "max_reldiff_mean_nis": 1.1328861013370017e-11,
+            "tol_rmse": 1e-06,
+            "tol_nis_rel": 1e-06,
+            "t_cpu": 115.16736149999997,
+            "t_gpu": 51.03781060000074,
+            "cpu_workers": 12,
+            "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+            "torch": "2.14.1+cu126",
+            "max_scaled_diff": 7.111148289532828e-09,
+            "passed": true,
+            "max_diff_tracker_vs_cpu": 7.1093916814908256e-09,
+            "optimizer": "GA",
+            "seed": 1,
+            "generation": 1
+          },
+          "baseline": {
+            "rmse_h": 6.582036311854285,
+            "rmse_gps": 3.0927741024510804
+          },
+          "optimizers": {
+            "BO": {
+              "seeds_run": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "search_s": 5510.172837802999,
+              "incumbents_s": 84.60795758700078,
+              "checks": [
+                {
+                  "seed": 1,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                },
+                {
+                  "seed": 2,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                },
+                {
+                  "seed": 3,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                },
+                {
+                  "seed": 4,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                },
+                {
+                  "seed": 5,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                }
+              ]
+            }
+          },
+          "wall_clock_s": 5595.194828513
+        },
+        "inavwhu/street00_outages_s0": {
+          "theta0": {
+            "log_q_acc": -5.571947835576245,
+            "log_q_gyro": -8.842929505791046,
+            "log_q_ba": -5.0,
+            "log_q_bg": -8.0,
+            "log_r_xy": -0.011813881593188422,
+            "log_r_z": 0.47251764873206253,
+            "log_r_vel": 0.0
+          },
+          "validation": {
+            "n_candidates": 24,
+            "n_failed_cpu": 0,
+            "n_unstable_excluded": 0,
+            "nis_unstable": 1000.0,
+            "max_diff_fitness_unstable": 0.0,
+            "ok_flags_agree": true,
+            "max_diff_fitness": 6.319700673884654e-08,
+            "max_diff_rmse_h": 2.381925412464625e-08,
+            "max_diff_rmse_v": 4.817681364954751e-09,
+            "max_diff_rmse_3d": 2.3350565925284172e-08,
+            "max_reldiff_mean_nis": 3.047715751052544e-12,
+            "tol_rmse": 1e-06,
+            "tol_nis_rel": 1e-06,
+            "t_cpu": 123.36710279999897,
+            "t_gpu": 53.82255690000238,
+            "cpu_workers": 12,
+            "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+            "torch": "2.14.1+cu126",
+            "max_scaled_diff": 7.528086391614406e-10,
+            "passed": true,
+            "max_diff_tracker_vs_cpu": 3.027466607384212e-10,
+            "optimizer": "GA",
+            "seed": 1,
+            "generation": 1
+          },
+          "baseline": {
+            "rmse_h": 3.940018118316323,
+            "rmse_gps": 3.2019777855473177
+          },
+          "optimizers": {
+            "BO": {
+              "seeds_run": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "search_s": 6414.339094849998,
+              "incumbents_s": 95.11948150100216,
+              "checks": [
+                {
+                  "seed": 1,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                },
+                {
+                  "seed": 2,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                },
+                {
+                  "seed": 3,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                },
+                {
+                  "seed": 4,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                },
+                {
+                  "seed": 5,
+                  "n_evals": 1000,
+                  "n_objective_evals": 1000,
+                  "convergence_rows": 1000,
+                  "ok": true
+                }
+              ]
+            }
+          },
+          "wall_clock_s": 6509.877930926001
+        }
+      },
+      "finished": "2026-11-30T04:00:02",
+      "wall_clock_s": 13846.470222271
     }
   ]
 }
