@@ -6,7 +6,8 @@
 
 For a scenario it removes results/<scenario>/ and results_smoke/<scenario>/ (every run, table and figure)
 and the scenario's degraded datasets in processed_data/ (main.py writes them again). Other scenarios'
-results are kept. Keeps raw_data/, the clean processed datasets and all code.
+results are kept. Keeps raw_data/, the clean processed datasets (any folder whose meta.json has no
+derived_from, such as processed_data/rig/carA, even when a scenario uses it directly) and all code.
 Refuses while a main.py run holds a .main.lock in what it would remove.
 """
 import argparse
@@ -20,17 +21,21 @@ import main as runner
 ROOT = Path(__file__).resolve().parent
 
 
+def derived(folder):
+    """True for a dataset written from another one (make_noisy_gps.py); clean processed datasets are kept."""
+    meta = folder / "meta.json"
+    return meta.is_file() and "derived_from" in json.loads(meta.read_text())
+
+
 def targets(scenario):
     if scenario is None:
         found = [ROOT / name for name in ("results", "results_smoke", ".tile_cache")]
-        for meta in sorted((ROOT / "processed_data").glob("**/meta.json")):
-            if "derived_from" in json.loads(meta.read_text()):
-                found.append(meta.parent)
+        found += sorted(meta.parent for meta in (ROOT / "processed_data").glob("**/meta.json") if derived(meta.parent))
     else:
         found = [ROOT / runner.results_root(scenario), ROOT / runner.results_root(scenario, smoke=True)]
-        found += [ROOT / "processed_data" / ds for ds in runner.SCENARIOS[scenario]]
-        found += [ROOT / "processed_data" / ds for ds in held_out.all_targets(runner.SCENARIOS[scenario])
-                  if ds not in runner.SCENARIOS[scenario]]          # the held-out copies
+        datasets = list(runner.SCENARIOS[scenario])
+        datasets += [ds for ds in held_out.all_targets(datasets) if ds not in datasets]   # the held-out copies
+        found += [ROOT / "processed_data" / ds for ds in datasets if derived(ROOT / "processed_data" / ds)]
     return [t for t in found if t.exists()]
 
 

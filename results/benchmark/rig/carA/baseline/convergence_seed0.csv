@@ -1,0 +1,2 @@
+k,generation,fitness,best_so_far,elapsed,log_q_acc,log_q_gyro,log_q_ba,log_q_bg,log_r_xy,log_r_z,log_r_vel
+1,1,10.399421287955485,10.399421287955485,5.709575599990785,-1.5916592455062182,-2.969630434318186,-5.0,-8.0,1.0,1.5,0.0

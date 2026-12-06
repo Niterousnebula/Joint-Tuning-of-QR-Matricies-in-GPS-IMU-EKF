@@ -43,9 +43,9 @@ A scenario is a set of datasets with its own results folder, `results/<scenario>
 
 | Scenario | GPS | Results |
 |---|---|---|
-| `benchmark` (default) | The two public iNav-WHU drives of `outages` (`playground00`, `street00`) and our three car drives of `rig` (`carA`, `carB`, `carC`): 5 datasets. ETH is left out ([why](#why-eth-is-left-out)) | `results/benchmark/` (not run yet) |
+| `benchmark` (default) | The two public iNav-WHU drives of `outages` (`playground00`, `street00`) and our three car drives of `rig` (`carA`, `carB`, `carC`): 5 datasets. ETH is left out ([why](#why-eth-is-left-out)) | `results/benchmark/`, [Results: benchmark](#results-benchmark-version-2) |
 | `outages` | Raw GPS, except three sections of 250 ft (76.2 m) of travel: about 5 m added error, about 15 m, and a complete outage ([below](#scenario-outages-raw-gps-with-degraded-sections)) | `results/outages/`, [Results](#results) |
-| `rig` | Our own car drives `rig/carA`, `rig/carB`, `rig/carC`, raw GPS; truth = the centre line of the OpenStreetMap road followed ([below](#scenario-rig-our-own-car-drives)) | `results/rig/` (not run yet) |
+| `rig` | Our own car drives `rig/carA`, `rig/carB`, `rig/carC`, raw GPS; truth = the centre line of the OpenStreetMap road followed ([below](#scenario-rig-our-own-car-drives)) | `results/rig/` (not run on its own; the cars are in `benchmark`) |
 
 | Option | Does |
 |---|---|
@@ -264,6 +264,30 @@ To score each population as one batch on the GPU instead, pass `backend="gpu"` (
 cost_fn = ekf.make_cost_fn(data, max_evals=2000, backend="gpu")
 costs = cost_fn.evaluate_many(population)         # 200 candidates -> one batched EKF pass
 ```
+
+## Results: benchmark (version 2)
+
+`python main.py` (scenario `benchmark`) on an RTX 4060 Laptop GPU, 6 December 2026: GA, PSO, DE, GWO and BO, population 100, 1,000 evaluations × seeds 1–10, seeds side by side (1,000 candidates per GPU pass), on the two iNav-WHU drives with degraded sections and our three car drives. 14.1 h in all. The GPU-vs-filterpy check passed on all five datasets (largest difference 5.7 × 10⁻⁷; 1–4 numerically chaotic candidates left out per dataset). Full tables in [`results/benchmark/summary/`](results/benchmark/summary/).
+
+**Whole-drive RMSE_h (m), mean over 10 seeds** (± std in `results_table.md`). Raw GPS "hold" keeps the last fix (what GPS alone gives in real time); "interp." draws a line between fixes, which uses future data.
+
+| Dataset | Raw GPS hold / interp. | Baseline `THETA0` | GA | PSO | DE | GWO | BO |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `playground00` | 9.74 / 3.09 | 6.58 | 1.86 | 1.83 | 1.88 | 1.82 | **1.81** |
+| `street00` | 10.16 / 3.20 | 3.94 | 2.17 | 2.07 | 2.27 | 2.22 | **2.05** |
+| `rig/carA` | 17.18 / 6.54 | 7.95 | 6.66 | 6.65 | 6.68 | 6.65 | **6.65** |
+| `rig/carB` | 14.11 / 5.31 | 6.36 | **5.45** | 5.45 | 5.48 | 5.45 | 5.45 |
+| `rig/carC` | 14.04 / 6.83 | 8.93 | 6.82 | **6.80** | 6.87 | 6.83 | 6.81 |
+
+What they show:
+
+1. **Tuning pays on every dataset.** iNav-WHU: 6.58 → 1.8 m and 3.94 → 2.1 m. Cars: 7.9 → 6.6 m, 6.4 → 5.5 m and 8.9 → 6.8 m. Against GPS alone in real time (last fix held), the tuned EKF is 7.9–8.1 m better on iNav-WHU and 7.2–10.5 m better on the cars, where fixes come only every 2 s.
+2. **DE is the weakest optimizer**: its final score is significantly worse than at least two of the others on every dataset (Holm-adjusted p < 0.05, `significance.md`). On iNav-WHU, BO has the lowest mean and is significantly better than GA and DE. On the cars, GA, PSO, GWO and BO end within 0.03 of each other in score, with no significant difference.
+3. **BO gets there first.** Its best-so-far score is the lowest at k = 200 on all five datasets and at k = 300 on four (`convergence_table.md`). It costs more time: its Gaussian-process fits run on the CPU, 60–64 min per 10 seeds on iNav-WHU against 51–55 min for the others, and 21–24 min against 8–11 min on the cars.
+4. **On the cars the truth sets the floor.** The tuned filter ends at the error of the interpolated GPS (6.65 against 6.54 m on carA). The truth is the road's centre line, so a car in its lane is several metres off it across the road, and no filter can remove that. In 19 of the 150 best car runs (carA and carB) `log_r_xy` sits on its lower bound: the filter is told to follow the GPS. The cars' result is the IMU bridging the 2 s between fixes, not a better position than the GPS.
+5. **Out of sample** (`held_out.md`): on new noise draws of iNav-WHU the tuned θ lose 30–60 % (DE on `street00`: 2.3 → 7.3 m), and the ranking there is not significant, except against DE and, on `street00`, PSO (p = 0.011 against GWO). A θ tuned on one car scores 6.2–6.9 m on the other two cars, better than those cars' own `THETA0` (6.4–8.9 m). GA ranks first on all three cars by score, but the RMSE_h differences are under 0.3 m.
+6. **NIS**: the whole-drive mean NIS is at dof (3 on iNav-WHU, 5 on the cars) for every optimizer, because the score aims for it. On iNav-WHU it is still about 34 inside the degraded sections and 0.05–0.1 outside, so a constant R cannot be consistent in both (`ISSUES.md` #2, #11).
+7. **Time**: seeds side by side took 51–55 min per optimizer for 10 seeds on iNav-WHU, against 63.6 min for 5 seeds one at a time in version 1 on the same GPU, about 2.4 times faster per seed. GWO on `street00` took 88.7 min, with the machine busy for part of it.
 
 ## Results
 
