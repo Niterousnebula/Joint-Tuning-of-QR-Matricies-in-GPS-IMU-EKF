@@ -789,3 +789,251 @@ wrote results\outages\summary\sections.md
 wrote results\outages\summary\sections.png
 
 All done in 9.75 h. Summary: results\outages\summary
+
+######## main.py 2026-11-30T00:09:15 | outages: eth_outages_s0, inavwhu/playground00_outages_s0, inavwhu/street00_outages_s0 | BO | GPU NVIDIA GeForce RTX 3050 Laptop GPU ########
+
+==================== eth_outages_s0: 27,047 predictions + 13,118 GPS updates per candidate ====================
+  validation: already passed (max difference of the score 3.06e-08)
+  baseline: already done (RMSE_h 609.2944 m, raw GPS 4.6115 m)
+
+  ---- BO: population 100, 1000 evaluations x seeds [1, 2, 3, 4, 5] ----
+  seeds: 1 run, 2 run, 3 run, 4 run, 5 run
+Dataset: eth_outages_s0; results -> results/outages/eth_outages_s0/BO
+Baseline EKF (THETA0): 609.2944 m;  raw GPS: 4.6115 m
+
+=== BO | seed=1 | budget=1000 | batch=100 | backend=gpu ===
+seed 1  batch  1  k   200  best score 44.6871  batch best 44.6871  GP noise 0.18  surrogate 0.7 s
+seed 1  batch  2  k   300  best score 43.0670  batch best 43.0670  GP noise 0.099  surrogate 1.5 s
+seed 1  batch  3  k   400  best score 32.6972  batch best 32.6972  GP noise 1e-06  surrogate 2.7 s
+seed 1  batch  4  k   500  best score 30.3939  batch best 30.3939  GP noise 0.0011  surrogate 3.9 s
+seed 1  batch  5  k   600  best score 30.3939  batch best 34.7885  GP noise 0.041  surrogate 5.0 s
+seed 1  batch  6  k   700  best score 30.3939  batch best 33.6865  GP noise 0.049  surrogate 8.3 s
+seed 1  batch  7  k   800  best score 30.3939  batch best 32.6309  GP noise 0.053  surrogate 16.6 s
+seed 1  batch  8  k   900  best score 30.3939  batch best 32.4932  GP noise 0.05  surrogate 17.6 s
+seed 1  batch  9  k  1000  best score 30.3939  batch best 35.5592  GP noise 0.052  surrogate 19.7 s
+seed 1: score 30.3939, RMSE_h 27.0369 m (vs baseline -582.2576 m), mean NIS 4.51, N_eval 1000, T_total 309 s (objective 232 s)
+
+=== BO | seed=2 | budget=1000 | batch=100 | backend=gpu ===
+seed 2  batch  1  k   200  best score 34.6667  batch best 113.4554  GP noise 1e-06  surrogate 0.6 s
+seed 2  batch  2  k   300  best score 34.6667  batch best 51.0738  GP noise 0.3  surrogate 2.9 s
+seed 2  batch  3  k   400  best score 34.6667  batch best 53.9831  GP noise 0.36  surrogate 3.5 s
+seed 2  batch  4  k   500  best score 34.6667  batch best 34.9725  GP noise 0.25  surrogate 4.0 s
+seed 2  batch  5  k   600  best score 26.8994  batch best 26.8994  GP noise 0.24  surrogate 6.1 s
+seed 2  batch  6  k   700  best score 26.8994  batch best 35.1313  GP noise 0.25  surrogate 8.5 s
+seed 2  batch  7  k   800  best score 26.8994  batch best 33.1543  GP noise 0.24  surrogate 14.5 s
+seed 2  batch  8  k   900  best score 26.8994  batch best 31.0731  GP noise 0.23  surrogate 18.8 s
+seed 2  batch  9  k  1000  best score 26.8994  batch best 29.7131  GP noise 0.22  surrogate 25.6 s
+seed 2: score 26.8994, RMSE_h 21.6280 m (vs baseline -587.6665 m), mean NIS 3.42, N_eval 1000, T_total 317 s (objective 233 s)
+
+=== BO | seed=3 | budget=1000 | batch=100 | backend=gpu ===
+seed 3  batch  1  k   200  best score 54.3834  batch best 54.3834  GP noise 0.06  surrogate 0.6 s
+seed 3  batch  2  k   300  best score 35.5937  batch best 35.5937  GP noise 0.11  surrogate 1.8 s
+seed 3  batch  3  k   400  best score 29.3455  batch best 29.3455  GP noise 0.1  surrogate 2.1 s
+seed 3  batch  4  k   500  best score 26.7133  batch best 26.7133  GP noise 0.15  surrogate 5.3 s
+seed 3  batch  5  k   600  best score 26.7133  batch best 43.4624  GP noise 0.15  surrogate 5.6 s
+seed 3  batch  6  k   700  best score 26.7133  batch best 33.9362  GP noise 0.15  surrogate 6.9 s
+seed 3  batch  7  k   800  best score 26.7133  batch best 33.2192  GP noise 0.14  surrogate 9.4 s
+seed 3  batch  8  k   900  best score 26.7133  batch best 35.4584  GP noise 0.15  surrogate 17.2 s
+seed 3  batch  9  k  1000  best score 26.7133  batch best 26.8445  GP noise 0.15  surrogate 18.8 s
+seed 3: score 26.7133, RMSE_h 21.4538 m (vs baseline -587.8406 m), mean NIS 3.41, N_eval 1000, T_total 301 s (objective 233 s)
+
+=== BO | seed=4 | budget=1000 | batch=100 | backend=gpu ===
+seed 4  batch  1  k   200  best score 44.1286  batch best 44.1286  GP noise 1e-06  surrogate 0.5 s
+seed 4  batch  2  k   300  best score 44.1286  batch best 46.6984  GP noise 0.081  surrogate 1.5 s
+seed 4  batch  3  k   400  best score 33.4480  batch best 33.4480  GP noise 0.13  surrogate 2.2 s
+seed 4  batch  4  k   500  best score 28.2851  batch best 28.2851  GP noise 0.094  surrogate 3.4 s
+seed 4  batch  5  k   600  best score 28.2851  batch best 33.4808  GP noise 0.12  surrogate 6.6 s
+seed 4  batch  6  k   700  best score 28.2851  batch best 34.0234  GP noise 0.11  surrogate 8.3 s
+seed 4  batch  7  k   800  best score 28.2851  batch best 38.1516  GP noise 0.12  surrogate 9.4 s
+seed 4  batch  8  k   900  best score 28.2851  batch best 28.2951  GP noise 0.13  surrogate 15.6 s
+seed 4  batch  9  k  1000  best score 28.2851  batch best 28.3633  GP noise 0.14  surrogate 24.1 s
+seed 4: score 28.2851, RMSE_h 23.0344 m (vs baseline -586.2600 m), mean NIS 10.14, N_eval 1000, T_total 304 s (objective 233 s)
+
+=== BO | seed=5 | budget=1000 | batch=100 | backend=gpu ===
+seed 5  batch  1  k   200  best score 62.3773  batch best 75.3022  GP noise 0.33  surrogate 0.5 s
+seed 5  batch  2  k   300  best score 39.2898  batch best 39.2898  GP noise 0.22  surrogate 1.2 s
+seed 5  batch  3  k   400  best score 39.2898  batch best 41.8500  GP noise 0.15  surrogate 2.3 s
+seed 5  batch  4  k   500  best score 25.0374  batch best 25.0374  GP noise 0.14  surrogate 3.8 s
+seed 5  batch  5  k   600  best score 25.0374  batch best 25.8908  GP noise 0.13  surrogate 5.8 s
+seed 5  batch  6  k   700  best score 25.0374  batch best 26.3706  GP noise 0.11  surrogate 7.6 s
+seed 5  batch  7  k   800  best score 25.0374  batch best 28.7421  GP noise 0.12  surrogate 9.7 s
+seed 5  batch  8  k   900  best score 25.0374  batch best 27.2055  GP noise 0.12  surrogate 23.4 s
+seed 5  batch  9  k  1000  best score 22.7615  batch best 22.7615  GP noise 0.1  surrogate 23.9 s
+seed 5: score 22.7615, RMSE_h 20.6062 m (vs baseline -588.6883 m), mean NIS 4.72, N_eval 1000, T_total 232 s (objective 154 s)
+
+Saved BO run files to: /home/deka/Desktop/EKF_QR_Tuning/Joint-Tuning-of-QR-Matricies-in-GPS-IMU-EKF/results/outages/eth_outages_s0/BO
+  mean NIS of 55 incumbents (seeds [1, 2, 3, 4, 5]) on the GPU
+  BO done: best seed 5 score 22.7615, RMSE_h 20.6062 m, mean NIS 4.72; search 24.9 min, incumbents 0.2 min
+wrote results/outages/eth_outages_s0/results_table.md
+wrote results/outages/eth_outages_s0/convergence.png
+  eth_outages_s0 finished in 0.42 h
+
+==================== inavwhu/playground00_outages_s0: 265,329 predictions + 1,271 GPS updates per candidate ====================
+  validation: already passed (max difference of the score 8.85e-07)
+  baseline: already done (RMSE_h 6.5820 m, raw GPS 3.0928 m)
+
+  ---- BO: population 100, 1000 evaluations x seeds [1, 2, 3, 4, 5] ----
+  seeds: 1 run, 2 run, 3 run, 4 run, 5 run
+Dataset: inavwhu/playground00_outages_s0; results -> results/outages/inavwhu/playground00_outages_s0/BO
+Baseline EKF (THETA0): 6.5820 m;  raw GPS: 3.0928 m
+
+=== BO | seed=1 | budget=1000 | batch=100 | backend=gpu ===
+seed 1  batch  1  k   200  best score 1.8862  batch best 1.8862  GP noise 0.07  surrogate 0.7 s
+seed 1  batch  2  k   300  best score 1.8345  batch best 1.8345  GP noise 0.00069  surrogate 1.0 s
+seed 1  batch  3  k   400  best score 1.8095  batch best 1.8095  GP noise 0.00057  surrogate 1.9 s
+seed 1  batch  4  k   500  best score 1.8095  batch best 1.8116  GP noise 0.0004  surrogate 2.8 s
+seed 1  batch  5  k   600  best score 1.8095  batch best 1.8109  GP noise 0.00045  surrogate 4.2 s
+seed 1  batch  6  k   700  best score 1.8095  batch best 1.8305  GP noise 0.00028  surrogate 7.9 s
+seed 1  batch  7  k   800  best score 1.8095  batch best 1.8162  GP noise 0.00027  surrogate 10.0 s
+seed 1  batch  8  k   900  best score 1.8019  batch best 1.8019  GP noise 0.00025  surrogate 16.7 s
+seed 1  batch  9  k  1000  best score 1.7986  batch best 1.7986  GP noise 0.00017  surrogate 21.0 s
+seed 1: score 1.7986, RMSE_h 1.7927 m (vs baseline -4.7893 m), mean NIS 2.98, N_eval 1000, T_total 1047 s (objective 981 s)
+
+=== BO | seed=2 | budget=1000 | batch=100 | backend=gpu ===
+seed 2  batch  1  k   200  best score 1.9134  batch best 1.9134  GP noise 0.037  surrogate 0.5 s
+seed 2  batch  2  k   300  best score 1.8232  batch best 1.8232  GP noise 1e-06  surrogate 1.1 s
+seed 2  batch  3  k   400  best score 1.8013  batch best 1.8013  GP noise 1e-06  surrogate 2.6 s
+seed 2  batch  4  k   500  best score 1.8013  batch best 1.8173  GP noise 3.6e-05  surrogate 3.2 s
+seed 2  batch  5  k   600  best score 1.7972  batch best 1.7972  GP noise 5.9e-05  surrogate 4.5 s
+seed 2  batch  6  k   700  best score 1.7966  batch best 1.7966  GP noise 5e-05  surrogate 7.3 s
+seed 2  batch  7  k   800  best score 1.7966  batch best 1.8081  GP noise 5.6e-05  surrogate 10.9 s
+seed 2  batch  8  k   900  best score 1.7966  batch best 1.8041  GP noise 5.5e-05  surrogate 11.4 s
+seed 2  batch  9  k  1000  best score 1.7924  batch best 1.7924  GP noise 5.9e-05  surrogate 18.1 s
+seed 2: score 1.7924, RMSE_h 1.7917 m (vs baseline -4.7904 m), mean NIS 3.00, N_eval 1000, T_total 1042 s (objective 982 s)
+
+=== BO | seed=3 | budget=1000 | batch=100 | backend=gpu ===
+seed 3  batch  1  k   200  best score 1.8944  batch best 1.8944  GP noise 0.11  surrogate 0.5 s
+seed 3  batch  2  k   300  best score 1.8733  batch best 1.8733  GP noise 3.8e-05  surrogate 0.9 s
+seed 3  batch  3  k   400  best score 1.8662  batch best 1.8662  GP noise 1.1e-05  surrogate 1.7 s
+seed 3  batch  4  k   500  best score 1.8662  batch best 1.8683  GP noise 1.4e-05  surrogate 3.5 s
+seed 3  batch  5  k   600  best score 1.8662  batch best 1.8798  GP noise 1.2e-05  surrogate 6.7 s
+seed 3  batch  6  k   700  best score 1.8662  batch best 1.8700  GP noise 2.4e-05  surrogate 8.9 s
+seed 3  batch  7  k   800  best score 1.8662  batch best 1.8685  GP noise 2e-05  surrogate 11.6 s
+seed 3  batch  8  k   900  best score 1.8617  batch best 1.8617  GP noise 2.2e-05  surrogate 16.0 s
+seed 3  batch  9  k  1000  best score 1.8617  batch best 1.8632  GP noise 2.5e-05  surrogate 23.8 s
+seed 3: score 1.8617, RMSE_h 1.8609 m (vs baseline -4.7211 m), mean NIS 3.00, N_eval 1000, T_total 1057 s (objective 983 s)
+
+=== BO | seed=4 | budget=1000 | batch=100 | backend=gpu ===
+seed 4  batch  1  k   200  best score 1.8843  batch best 1.8843  GP noise 0.081  surrogate 0.5 s
+seed 4  batch  2  k   300  best score 1.8549  batch best 1.8549  GP noise 1e-06  surrogate 1.3 s
+seed 4  batch  3  k   400  best score 1.8200  batch best 1.8200  GP noise 1e-06  surrogate 3.1 s
+seed 4  batch  4  k   500  best score 1.8200  batch best 1.8793  GP noise 1.4e-05  surrogate 3.3 s
+seed 4  batch  5  k   600  best score 1.8200  batch best 1.8861  GP noise 2.8e-05  surrogate 5.2 s
+seed 4  batch  6  k   700  best score 1.8200  batch best 1.8260  GP noise 3.6e-05  surrogate 11.3 s
+seed 4  batch  7  k   800  best score 1.8200  batch best 1.8256  GP noise 3.9e-05  surrogate 9.4 s
+seed 4  batch  8  k   900  best score 1.8033  batch best 1.8033  GP noise 4.9e-05  surrogate 17.4 s
+seed 4  batch  9  k  1000  best score 1.8033  batch best 1.8066  GP noise 5.8e-05  surrogate 22.0 s
+seed 4: score 1.8033, RMSE_h 1.8012 m (vs baseline -4.7808 m), mean NIS 3.01, N_eval 1000, T_total 1056 s (objective 983 s)
+
+=== BO | seed=5 | budget=1000 | batch=100 | backend=gpu ===
+seed 5  batch  1  k   200  best score 1.9226  batch best 1.9226  GP noise 1e-06  surrogate 0.6 s
+seed 5  batch  2  k   300  best score 1.9023  batch best 1.9023  GP noise 4.1e-05  surrogate 2.1 s
+seed 5  batch  3  k   400  best score 1.8518  batch best 1.8518  GP noise 4.3e-06  surrogate 2.9 s
+seed 5  batch  4  k   500  best score 1.8164  batch best 1.8164  GP noise 6e-06  surrogate 4.2 s
+seed 5  batch  5  k   600  best score 1.8164  batch best 1.8686  GP noise 9.3e-06  surrogate 4.7 s
+seed 5  batch  6  k   700  best score 1.8164  batch best 1.8654  GP noise 1.7e-05  surrogate 7.8 s
+seed 5  batch  7  k   800  best score 1.8164  batch best 1.8484  GP noise 1.8e-05  surrogate 11.7 s
+seed 5  batch  8  k   900  best score 1.8164  batch best 1.8608  GP noise 2.2e-05  surrogate 15.1 s
+seed 5  batch  9  k  1000  best score 1.8164  batch best 1.8865  GP noise 2.8e-05  surrogate 22.2 s
+seed 5: score 1.8164, RMSE_h 1.8142 m (vs baseline -4.7679 m), mean NIS 2.99, N_eval 1000, T_total 1050 s (objective 979 s)
+
+Saved BO run files to: /home/deka/Desktop/EKF_QR_Tuning/Joint-Tuning-of-QR-Matricies-in-GPS-IMU-EKF/results/outages/inavwhu/playground00_outages_s0/BO
+  mean NIS of 74 incumbents (seeds [1, 2, 3, 4, 5]) on the GPU
+  BO done: best seed 2 score 1.7924, RMSE_h 1.7917 m, mean NIS 3.00; search 91.8 min, incumbents 1.4 min
+wrote results/outages/inavwhu/playground00_outages_s0/results_table.md
+wrote results/outages/inavwhu/playground00_outages_s0/convergence.png
+  inavwhu/playground00_outages_s0 finished in 1.55 h
+
+==================== inavwhu/street00_outages_s0: 280,292 predictions + 1,339 GPS updates per candidate ====================
+  validation: already passed (max difference of the score 6.32e-08)
+  baseline: already done (RMSE_h 3.9400 m, raw GPS 3.2020 m)
+
+  ---- BO: population 100, 1000 evaluations x seeds [1, 2, 3, 4, 5] ----
+  seeds: 1 run, 2 run, 3 run, 4 run, 5 run
+Dataset: inavwhu/street00_outages_s0; results -> results/outages/inavwhu/street00_outages_s0/BO
+Baseline EKF (THETA0): 3.9400 m;  raw GPS: 3.2020 m
+
+=== BO | seed=1 | budget=1000 | batch=100 | backend=gpu ===
+seed 1  batch  1  k   200  best score 2.3304  batch best 2.3304  GP noise 1e-06  surrogate 0.6 s
+seed 1  batch  2  k   300  best score 2.2144  batch best 2.2144  GP noise 1e-06  surrogate 1.3 s
+seed 1  batch  3  k   400  best score 2.1489  batch best 2.1489  GP noise 0.00013  surrogate 2.0 s
+seed 1  batch  4  k   500  best score 2.1489  batch best 2.1519  GP noise 9.3e-05  surrogate 3.6 s
+seed 1  batch  5  k   600  best score 2.1276  batch best 2.1276  GP noise 0.00019  surrogate 6.3 s
+seed 1  batch  6  k   700  best score 2.1156  batch best 2.1156  GP noise 0.00015  surrogate 9.7 s
+seed 1  batch  7  k   800  best score 2.1156  batch best 2.1164  GP noise 0.00015  surrogate 13.2 s
+seed 1  batch  8  k   900  best score 2.1035  batch best 2.1035  GP noise 0.00013  surrogate 16.2 s
+seed 1  batch  9  k  1000  best score 2.0983  batch best 2.0983  GP noise 7.9e-05  surrogate 18.8 s
+seed 1: score 2.0983, RMSE_h 2.0795 m (vs baseline -1.8605 m), mean NIS 2.94, N_eval 1000, T_total 1109 s (objective 1037 s)
+
+=== BO | seed=2 | budget=1000 | batch=100 | backend=gpu ===
+seed 2  batch  1  k   200  best score 2.3658  batch best 2.3658  GP noise 1e-06  surrogate 0.5 s
+seed 2  batch  2  k   300  best score 2.3658  batch best 2.4448  GP noise 1e-06  surrogate 1.1 s
+seed 2  batch  3  k   400  best score 2.3097  batch best 2.3097  GP noise 1e-06  surrogate 2.0 s
+seed 2  batch  4  k   500  best score 2.3023  batch best 2.3023  GP noise 0.00021  surrogate 4.2 s
+seed 2  batch  5  k   600  best score 2.1295  batch best 2.1295  GP noise 0.00018  surrogate 4.7 s
+seed 2  batch  6  k   700  best score 2.1141  batch best 2.1141  GP noise 9.6e-05  surrogate 10.6 s
+seed 2  batch  7  k   800  best score 2.1141  batch best 2.3211  GP noise 4.9e-05  surrogate 16.7 s
+seed 2  batch  8  k   900  best score 2.0716  batch best 2.0716  GP noise 5.7e-05  surrogate 16.5 s
+seed 2  batch  9  k  1000  best score 2.0590  batch best 2.0590  GP noise 7.1e-05  surrogate 21.4 s
+seed 2: score 2.0590, RMSE_h 2.0576 m (vs baseline -1.8824 m), mean NIS 3.00, N_eval 1000, T_total 1370 s (objective 1292 s)
+
+=== BO | seed=3 | budget=1000 | batch=100 | backend=gpu ===
+seed 3  batch  1  k   200  best score 2.5911  batch best 2.5911  GP noise 0.089  surrogate 0.6 s
+seed 3  batch  2  k   300  best score 2.3536  batch best 2.3536  GP noise 1e-06  surrogate 1.6 s
+seed 3  batch  3  k   400  best score 2.1436  batch best 2.1436  GP noise 1e-06  surrogate 4.0 s
+seed 3  batch  4  k   500  best score 2.1119  batch best 2.1119  GP noise 1.7e-05  surrogate 4.8 s
+seed 3  batch  5  k   600  best score 2.0525  batch best 2.0525  GP noise 1.9e-05  surrogate 6.6 s
+seed 3  batch  6  k   700  best score 2.0310  batch best 2.0310  GP noise 9.4e-06  surrogate 8.9 s
+seed 3  batch  7  k   800  best score 2.0310  batch best 2.2120  GP noise 1.5e-05  surrogate 9.3 s
+seed 3  batch  8  k   900  best score 2.0310  batch best 2.3181  GP noise 2.1e-05  surrogate 13.1 s
+seed 3  batch  9  k  1000  best score 2.0150  batch best 2.0150  GP noise 2.7e-05  surrogate 17.1 s
+seed 3: score 2.0150, RMSE_h 2.0099 m (vs baseline -1.9301 m), mean NIS 3.02, N_eval 1000, T_total 1474 s (objective 1408 s)
+
+=== BO | seed=4 | budget=1000 | batch=100 | backend=gpu ===
+seed 4  batch  1  k   200  best score 2.3307  batch best 2.3307  GP noise 0.029  surrogate 0.5 s
+seed 4  batch  2  k   300  best score 2.2332  batch best 2.2332  GP noise 1e-06  surrogate 1.6 s
+seed 4  batch  3  k   400  best score 2.1305  batch best 2.1305  GP noise 1e-06  surrogate 2.3 s
+seed 4  batch  4  k   500  best score 2.0821  batch best 2.0821  GP noise 2e-05  surrogate 4.2 s
+seed 4  batch  5  k   600  best score 2.0821  batch best 2.1335  GP noise 3.5e-05  surrogate 5.9 s
+seed 4  batch  6  k   700  best score 2.0821  batch best 2.0964  GP noise 7.2e-05  surrogate 6.9 s
+seed 4  batch  7  k   800  best score 2.0821  batch best 2.1120  GP noise 7.6e-05  surrogate 10.4 s
+seed 4  batch  8  k   900  best score 2.0705  batch best 2.0705  GP noise 0.00011  surrogate 14.4 s
+seed 4  batch  9  k  1000  best score 2.0705  batch best 2.0727  GP noise 8.6e-05  surrogate 17.1 s
+seed 4: score 2.0705, RMSE_h 2.0625 m (vs baseline -1.8775 m), mean NIS 3.03, N_eval 1000, T_total 1100 s (objective 1036 s)
+
+=== BO | seed=5 | budget=1000 | batch=100 | backend=gpu ===
+seed 5  batch  1  k   200  best score 2.3552  batch best 2.3552  GP noise 1e-06  surrogate 0.4 s
+seed 5  batch  2  k   300  best score 2.3106  batch best 2.3106  GP noise 0.00022  surrogate 1.0 s
+seed 5  batch  3  k   400  best score 2.2278  batch best 2.2278  GP noise 1e-06  surrogate 2.1 s
+seed 5  batch  4  k   500  best score 2.1508  batch best 2.1508  GP noise 1e-06  surrogate 3.7 s
+seed 5  batch  5  k   600  best score 2.1321  batch best 2.1321  GP noise 1e-06  surrogate 4.7 s
+seed 5  batch  6  k   700  best score 2.1321  batch best 2.2678  GP noise 1e-06  surrogate 6.8 s
+seed 5  batch  7  k   800  best score 2.1321  batch best 2.2970  GP noise 1e-06  surrogate 9.4 s
+seed 5  batch  8  k   900  best score 2.1321  batch best 2.1338  GP noise 1e-06  surrogate 16.3 s
+seed 5  batch  9  k  1000  best score 2.1211  batch best 2.1211  GP noise 1.2e-06  surrogate 18.7 s
+seed 5: score 2.1211, RMSE_h 2.1206 m (vs baseline -1.8194 m), mean NIS 3.00, N_eval 1000, T_total 1097 s (objective 1034 s)
+
+Saved BO run files to: /home/deka/Desktop/EKF_QR_Tuning/Joint-Tuning-of-QR-Matricies-in-GPS-IMU-EKF/results/outages/inavwhu/street00_outages_s0/BO
+  mean NIS of 94 incumbents (seeds [1, 2, 3, 4, 5]) on the GPU
+  BO done: best seed 3 score 2.0150, RMSE_h 2.0099 m, mean NIS 3.02; search 106.9 min, incumbents 1.6 min
+wrote results/outages/inavwhu/street00_outages_s0/results_table.md
+wrote results/outages/inavwhu/street00_outages_s0/convergence.png
+  inavwhu/street00_outages_s0 finished in 1.81 h
+wrote results/outages/summary/results_table.md
+wrote results/outages/summary/best_values.md
+wrote results/outages/summary/convergence.png
+wrote results/outages/summary/accuracy_vs_convergence.png
+wrote results/outages/summary/accuracy_vs_nis.png
+wrote results/outages/eth_outages_s0/map.png
+wrote results/outages/eth_outages_s0/map.html
+wrote results/outages/inavwhu/playground00_outages_s0/map.png
+wrote results/outages/inavwhu/playground00_outages_s0/map.html
+wrote results/outages/inavwhu/street00_outages_s0/map.png
+wrote results/outages/inavwhu/street00_outages_s0/map.html
+wrote results/outages/eth_outages_s0/sections.png
+wrote results/outages/inavwhu/playground00_outages_s0/sections.png
+wrote results/outages/inavwhu/street00_outages_s0/sections.png
+wrote results/outages/summary/sections.md
+wrote results/outages/summary/sections.png
+
+All done in 3.85 h. Summary: results/outages/summary
