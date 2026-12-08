@@ -14,26 +14,29 @@ import pandas as pd
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-RES = ROOT / "results" / "outages"
+RES = ROOT / "results" / "benchmark"
 OUT = ROOT / "report" / "figures"
 OUT.mkdir(parents=True, exist_ok=True)
 
 WIDTH = 5.8  # inches, the text width
-OPT = ["GA", "PSO", "DE", "GWO", "BO"]
+OPT = ["GA", "PSO", "DE", "GWO"]
 # The same colours as the repository's own figures (plot_response.py, plot_maps.py, plot_sections.py),
 # so the reused map and section panels read the same way as the new figures.
-COLOR = {"GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728", "BO": "#9467bd"}
-MARKER = {"GA": "o", "PSO": "s", "DE": "^", "GWO": "D", "BO": "v"}
+COLOR = {"GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728"}
+MARKER = {"GA": "o", "PSO": "s", "DE": "^", "GWO": "D"}
 BASE = "#666666"
 INK = "#191919"
 INK2 = "#555555"
 GRID = "#e4e4e4"
 
 DATASETS = [
-    ("ETH flight", "eth_outages_s0"),
     ("playground00", "inavwhu/playground00_outages_s0"),
     ("street00", "inavwhu/street00_outages_s0"),
+    ("carA", "rig/carA"),
+    ("carB", "rig/carB"),
+    ("carC", "rig/carC"),
 ]
+SEEDS = range(1, 11)
 
 plt.rcParams.update({
     "font.family": "serif",
@@ -83,12 +86,12 @@ def fig_loop():
     ax.set_ylim(0, 40)
     ax.axis("off")
     boxes = [
-        (2, 22, 18, 14, "Optimizer\n(GA, PSO, DE,\nGWO or BO)"),
-        (27, 22, 18, 14, "Candidate θ\n(7 log-noise\nvalues)"),
+        (2, 22, 18, 14, "Optimizer\n(GA, PSO,\nDE or GWO)"),
+        (27, 22, 18, 14, "Candidate θ\n(6 or 7 log-noise\nvalues)"),
         (52, 22, 18, 14, "Build Q and R"),
         (77, 22, 21, 14, "Run the 16-state\nEKF over the\nwhole drive"),
         (77, 2, 21, 14, "Compare with\nground truth:\nRMSE$_h$ and NIS"),
-        (40, 2, 26, 14, "Optimizer score J\n(equation 3.2)"),
+        (40, 2, 26, 14, "Optimizer score J\n(equation 2.7)"),
     ]
     for x, y, w, h, text in boxes:
         ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.4,rounding_size=1.5",
@@ -136,62 +139,73 @@ def fig_gps_sections():
     save(fig, "fig3_2_gps_sections.png")
 
 
+def five_axes(height=4.3):
+    """Two iNav-WHU panels on top, three car panels below."""
+    fig = plt.figure(figsize=(WIDTH, height))
+    gs = fig.add_gridspec(2, 6)
+    axes = [fig.add_subplot(gs[0, 0:3]), fig.add_subplot(gs[0, 3:6]),
+            fig.add_subplot(gs[1, 0:2]), fig.add_subplot(gs[1, 2:4]), fig.add_subplot(gs[1, 4:6])]
+    return fig, axes
+
+
+def log_ticks(ax, ticks):
+    from matplotlib.ticker import NullFormatter, NullLocator
+    ax.set_yscale("log")
+    ax.set_yticks(ticks, [f"{t:g}" for t in ticks])
+    ax.yaxis.set_minor_locator(NullLocator())
+    ax.yaxis.set_minor_formatter(NullFormatter())
+
+
 # ---------------------------------------------------------------- Figure 4.1
 def fig_final_scores():
-    fig, axes = plt.subplots(1, 3, figsize=(WIDTH, 2.6))
+    fig, axes = five_axes(4.4)
     rng = np.random.default_rng(3)
-    for ax, (title, ds) in zip(axes, DATASETS):
+    for k, (ax, (title, ds)) in enumerate(zip(axes, DATASETS)):
         for i, opt in enumerate(OPT):
             f = runs(ds, opt).fitness.to_numpy()
-            x = i + rng.uniform(-0.13, 0.13, len(f))
-            ax.scatter(x, f, s=16, color=COLOR[opt], marker=MARKER[opt], alpha=0.85, lw=0, zorder=3)
-            ax.plot([i - 0.28, i + 0.28], [f.mean()] * 2, color=INK, lw=1.4, zorder=4)
-        ax.set_xticks(range(len(OPT)), OPT)
-        ax.set_title(f"{title}\n(baseline {baseline(ds).fitness:.4g})", color=INK)
+            x = i + rng.uniform(-0.15, 0.15, len(f))
+            ax.scatter(x, f, s=12, color=COLOR[opt], marker=MARKER[opt], alpha=0.85, lw=0, zorder=3)
+            ax.plot([i - 0.3, i + 0.3], [f.mean()] * 2, color=INK, lw=1.4, zorder=4)
+        ax.set_xticks(range(len(OPT)), OPT, fontsize=7.5 if k >= 2 else 8.5)
+        ax.set_title(f"{title} (baseline {baseline(ds).fitness:.3g})", color=INK)
         ax.grid(axis="x", visible=False)
-    axes[0].set_ylabel("optimizer score J (lower is better)")
-    fig.tight_layout(w_pad=1.2)
+    axes[0].set_ylabel("score J")
+    axes[2].set_ylabel("score J")
+    fig.tight_layout(w_pad=0.6, h_pad=1.0)
     save(fig, "fig4_1_final_scores.png")
 
 
 # ---------------------------------------------------------------- Figure 4.2
 def mean_curve(ds, opt):
-    curves = []
-    for s in range(1, 6):
-        c = pd.read_csv(RES / ds / opt / f"convergence_seed{s}.csv")
-        curves.append(c.best_so_far.to_numpy())
+    curves = [pd.read_csv(RES / ds / opt / f"convergence_seed{s}.csv").best_so_far.to_numpy() for s in SEEDS]
     return np.mean(curves, axis=0)
 
 
-TICKS = {"ETH flight": [20, 50, 100, 200, 500, 1000], "playground00": [2, 3, 5, 10],
-         "street00": [2, 3, 4, 6]}
+TICKS = {"playground00": [2, 3, 5, 10], "street00": [2, 3, 4, 6], "carA": [7, 10, 15],
+         "carB": [6, 8, 12], "carC": [7, 10, 15, 20]}
 
 
 def fig_convergence():
-    from matplotlib.ticker import NullFormatter, NullLocator
-    fig, axes = plt.subplots(1, 3, figsize=(WIDTH, 2.7))
+    fig, axes = five_axes(4.5)
     for ax, (title, ds) in zip(axes, DATASETS):
         b = baseline(ds).fitness
         for opt in OPT:
             m = mean_curve(ds, opt)
             k = np.arange(1, len(m) + 1)
-            ax.plot(k, m, color=COLOR[opt], lw=1.4, label=opt,
-                    marker=MARKER[opt], markevery=[199, 499, 999], ms=4)
+            ax.plot(k, m, color=COLOR[opt], lw=1.3, label=opt, marker=MARKER[opt], markevery=[199, 499, 999], ms=3.5)
         ax.axhline(b, color=BASE, ls="--", lw=1.0, label="baseline")
         lo = min(mean_curve(ds, o)[-1] for o in OPT)
-        ax.set_yscale("log")
-        ax.set_ylim(lo * 0.9, b * 1.6)
+        log_ticks(ax, TICKS[title])
+        ax.set_ylim(lo * 0.93, b * 1.6)
         ax.set_xlim(0, 1000)
         ax.set_xticks([0, 500, 1000])
-        ax.set_yticks(TICKS[title], [f"{t:g}" for t in TICKS[title]])
-        ax.yaxis.set_minor_locator(NullLocator())
-        ax.yaxis.set_minor_formatter(NullFormatter())
         ax.set_title(title, color=INK)
         ax.set_xlabel("evaluations")
-    axes[0].set_ylabel("best score so far (mean of 5 seeds)")
+    axes[0].set_ylabel("best score so far")
+    axes[2].set_ylabel("best score so far")
     h, l = axes[0].get_legend_handles_labels()
-    fig.legend(h, l, loc="upper center", ncol=6, frameon=False, bbox_to_anchor=(0.5, 1.07))
-    fig.tight_layout(w_pad=1.0)
+    fig.legend(h, l, loc="upper center", ncol=5, frameon=False, bbox_to_anchor=(0.5, 1.04))
+    fig.tight_layout(w_pad=0.6, h_pad=1.0)
     save(fig, "fig4_2_convergence.png")
 
 
@@ -200,24 +214,23 @@ def fig_outage_end():
     s = pd.read_csv(RES / "summary" / "sections.csv")
     s = s[s.kind == "outage"]
     runs_order = ["baseline"] + OPT
-    fig, ax = plt.subplots(figsize=(WIDTH, 2.6))
-    w = 0.13
-    for j, (title, ds) in enumerate(DATASETS):
+    inav = DATASETS[:2]
+    fig, ax = plt.subplots(figsize=(WIDTH, 2.4))
+    w = 0.15
+    for j, (title, ds) in enumerate(inav):
         d = s[s.dataset == ds].set_index("run")
         for i, r in enumerate(runs_order):
             v = d.loc[r, "end_h"]
-            x = j + (i - 2.5) * (w + 0.012)
+            x = j + (i - 2.0) * (w + 0.012)
             c = BASE if r == "baseline" else COLOR[r]
-            ax.bar(x, v, width=w, color=c, edgecolor="white", lw=0.6,
-                   label=r if j == 0 else None, zorder=3)
-            if r == "baseline":
-                ax.text(x, v * 1.25, f"{v:,.0f} m", ha="center", va="bottom", fontsize=7.5, color=INK)
-    ax.set_yscale("log")
-    ax.set_ylim(0.5, 3e4)
-    ax.set_xticks(range(3), [t for t, _ in DATASETS])
+            ax.bar(x, v, width=w, color=c, edgecolor="white", lw=0.6, label=r if j == 0 else None, zorder=3)
+            ax.text(x, v * 1.12, f"{v:.1f}", ha="center", va="bottom", fontsize=7, color=INK)
+    log_ticks(ax, [1, 2, 5, 10, 20, 50, 100])
+    ax.set_ylim(0.8, 200)
+    ax.set_xticks(range(len(inav)), [t for t, _ in inav])
     ax.grid(axis="x", visible=False)
-    ax.set_ylabel("error when GPS returns (m, log scale)")
-    ax.legend(ncol=6, frameon=False, loc="upper center", bbox_to_anchor=(0.5, 1.14))
+    ax.set_ylabel("error when GPS returns (m)")
+    ax.legend(ncol=5, frameon=False, loc="upper center", bbox_to_anchor=(0.5, 1.16))
     save(fig, "fig4_3_outage_end.png")
 
 
@@ -225,7 +238,7 @@ def fig_outage_end():
 def fig_map_crop():
     im = Image.open(RES / "inavwhu" / "playground00_outages_s0" / "map.png")
     left = im.crop((15, 190, 900, 1790))     # THETA0 panel
-    right = im.crop((1798, 1790, 2683, 3390))  # BO panel
+    right = im.crop((905, 1790, 1790, 3390))  # GWO panel
     w, h = left.size
     out = Image.new("RGB", (2 * w + 40, h), "white")
     out.paste(left, (0, 0))
@@ -234,65 +247,17 @@ def fig_map_crop():
     print("wrote", OUT / "fig4_4_map_playground.png")
 
 
-def fig_sections_crop():
-    im = Image.open(RES / "summary" / "sections.png")
-    im.crop((0, 1030, im.width, im.height)).save(OUT / "fig4_5_sections_street.png", dpi=(300, 300))
-    print("wrote", OUT / "fig4_5_sections_street.png")
-
-
-# ---------------------------------------------------------------- Figure 4.6
-# Best theta of each optimizer, re-scored on GPS noise seeds that were not used in tuning
-# (REVIEW.md section 5 and BAYESIAN_OPTIMIZATION.md section 14.5). RMSE_h in metres.
-HELD_OUT = {
-    "ETH flight": {"GA": (19.6, [367, 211, 157]), "PSO": (16.5, [112, 163, 126]),
-                   "DE": (20.3, [68, 69, 84]), "GWO": (16.6, [144, 215, 109]),
-                   "BO": (20.6, [258, 100, 94]), "baseline": (609.3, [600.7, 598.4, 596.2])},
-    "playground00": {"GA": (1.83, [1.77, 3.24, 2.29]), "PSO": (1.81, [1.77, 3.00, 2.32]),
-                     "DE": (1.80, [2.13, 3.06, 2.37]), "GWO": (1.81, [2.14, 3.42, 2.56]),
-                     "BO": (1.79, [1.99, 3.13, 2.38]), "baseline": (6.58, [24.8, 4.96, 18.1])},
-    "street00": {"GA": (2.16, [2.29, 2.30, 2.64]), "PSO": (1.98, [2.40, 2.45, 2.94]),
-                 "DE": (2.09, [3.04, 2.76, 3.40]), "GWO": (1.97, [2.42, 2.57, 3.39]),
-                 "BO": (2.01, [2.13, 2.30, 2.52]), "baseline": (3.94, [2.79, 10.5, 38.2])},
-}
-
-
-HELD_TICKS = {"ETH flight": [20, 50, 100, 200, 500], "playground00": [2, 3, 5, 10, 20],
-              "street00": [2, 3, 5, 10, 20, 40]}
-
-
-def fig_held_out():
-    from matplotlib.ticker import NullFormatter, NullLocator
-    fig, axes = plt.subplots(1, 3, figsize=(WIDTH, 2.7))
-    names = OPT + ["baseline"]
-    for ax, (title, d) in zip(axes, HELD_OUT.items()):
-        for i, r in enumerate(names):
-            c = BASE if r == "baseline" else COLOR[r]
-            m = "*" if r == "baseline" else MARKER[r]
-            tuned, held = d[r]
-            ax.scatter([i], [tuned], s=30, color=c, marker=m, zorder=4, lw=0)
-            ax.scatter([i] * 3, held, s=26, facecolor="white", edgecolor=c, marker=m, lw=1.1, zorder=3)
-        ax.set_yscale("log")
-        ax.set_yticks(HELD_TICKS[title], [f"{t:g}" for t in HELD_TICKS[title]])
-        ax.yaxis.set_minor_locator(NullLocator())
-        ax.yaxis.set_minor_formatter(NullFormatter())
-        ax.set_xticks(range(len(names)), ["GA", "PSO", "DE", "GWO", "BO", "base"], rotation=0, fontsize=7.5)
-        ax.set_title(title, color=INK)
-        ax.grid(axis="x", visible=False)
-    axes[0].set_ylabel("whole-drive RMSE$_h$ (m, log scale)")
-    from matplotlib.lines import Line2D
-    handles = [Line2D([], [], marker="o", ls="", color=INK2, ms=5, label="noise draw used for tuning"),
-               Line2D([], [], marker="o", ls="", mfc="white", mec=INK2, ms=5, label="three new noise draws")]
-    fig.legend(handles=handles, loc="upper center", ncol=2, frameon=False, bbox_to_anchor=(0.5, 1.06))
-    fig.tight_layout(w_pad=0.8)
-    save(fig, "fig4_6_held_out.png")
+def fig_rig_truth():
+    im = Image.open(ROOT / "processed_data" / "rig" / "carB" / "truth.png")
+    im.convert("RGB").save(OUT / "fig3_3_rig_truth.png", dpi=(300, 300))
+    print("wrote", OUT / "fig3_3_rig_truth.png")
 
 
 if __name__ == "__main__":
     fig_loop()
     fig_gps_sections()
+    fig_rig_truth()
     fig_final_scores()
     fig_convergence()
     fig_outage_end()
     fig_map_crop()
-    fig_sections_crop()
-    fig_held_out()
