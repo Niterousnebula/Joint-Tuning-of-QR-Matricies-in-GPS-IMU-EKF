@@ -82,6 +82,11 @@ SECTION_M = 76.2           # 250 ft of travel per section
 SECTIONS = ({"kind": "noise", "sigma_h_m": 5.0, "at": 0.25},
             {"kind": "noise", "sigma_h_m": 15.0, "at": 0.50},
             {"kind": "outage", "at": 0.75})
+# A section must hold at least this share of the fixes its duration gets at the median fix rate; one that
+# falls in the receiver's own gap (an urban canyon, a tunnel) would degrade nothing, so it slides along the
+# path to the nearest centre that does, overlapping no other section. Every ETH and iNav-WHU section holds
+# about one fix per fix interval, so none of them moves.
+MIN_FIX_SHARE = 0.5
 
 
 def sections_id(dataset, seed=0):
@@ -98,6 +103,21 @@ def _section_gps_rmse(t_fix, p_fix, data, t0, t1):
     return ekf.rmse(fix_errors(t_fix, p_fix, data)) if len(t_fix) else float("nan")
 
 
+def place(at, s, t, t_fix, length_m, taken):
+    """(centre, start m, t0, t1) of the section nearest `at` (share of the path s) that holds at least
+    MIN_FIX_SHARE of its fixes and overlaps none of `taken` [(t0, t1)]; `at` itself if none does."""
+    interval = float(np.median(np.diff(t_fix)))
+    for c in [at, *sorted(np.round(np.arange(0.05, 0.951, 0.005), 3), key=lambda c: abs(c - at))]:
+        s0 = c * s[-1] - length_m / 2
+        t0, t1 = (float(v) for v in np.interp([s0, s0 + length_m], s, t))
+        n = int(((t_fix >= t0) & (t_fix <= t1)).sum())
+        if n >= MIN_FIX_SHARE * (t1 - t0) / interval and not any(a <= t1 and t0 <= b for a, b in taken):
+            return float(c), float(s0), t0, t1
+    print(f"warning: no place on the path gives a section of {length_m:g} m enough fixes; kept at {at:.0%}")
+    s0 = at * s[-1] - length_m / 2
+    return at, float(s0), *(float(v) for v in np.interp([s0, s0 + length_m], s, t))
+
+
 def make_sections(dataset, sections=SECTIONS, length_m=SECTION_M, seed=0):
     """Raw GPS of `dataset` with each section of `length_m` metres of travel degraded or removed."""
     data = ekf.load_data(dataset)
@@ -109,8 +129,9 @@ def make_sections(dataset, sections=SECTIONS, length_m=SECTION_M, seed=0):
     has_vel = bool(np.isfinite(gps[["ve", "vn", "vu"]].to_numpy()).all())
     out_sections = []
     for sec in sections:
-        s0 = sec["at"] * s[-1] - length_m / 2
-        t0, t1 = (float(v) for v in np.interp([s0, s0 + length_m], s, t))
+        centre, s0, t0, t1 = place(sec["at"], s, t, gps["t"].to_numpy(), length_m,
+                                   [(x["t_start_s"], x["t_end_s"]) for x in out_sections])
+        moved = {"placed_at": centre} if centre != sec["at"] else {}
         inside = ((gps["t"] >= t0) & (gps["t"] <= t1)).to_numpy()
         tf = gps["t"].to_numpy()[inside]
         raw = _section_gps_rmse(tf, gps.loc[inside, ["e", "n", "u"]].to_numpy(), data, t0, t1)
@@ -123,8 +144,8 @@ def make_sections(dataset, sections=SECTIONS, length_m=SECTION_M, seed=0):
         else:
             keep &= ~inside
             degraded = float("nan")
-        out_sections.append({**sec, "t_start_s": t0, "t_end_s": t1, "duration_s": t1 - t0,
-                             "start_m": float(s0), "length_m": length_m, "n_fixes": int(inside.sum()),
+        out_sections.append({**sec, **moved, "t_start_s": t0, "t_end_s": t1, "duration_s": t1 - t0,
+                             "start_m": s0, "length_m": length_m, "n_fixes": int(inside.sum()),
                              "raw_gps_rmse_h_m": raw, "degraded_gps_rmse_h_m": degraded})
     gps = gps[keep]
 

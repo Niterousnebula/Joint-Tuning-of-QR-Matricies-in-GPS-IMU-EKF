@@ -4,7 +4,7 @@ the best tuned run of every optimizer.
     python plot_maps.py                                   # every dataset of main.py's scenario
     python plot_maps.py --datasets eth_outages_s0          # one dataset
 
-Writes results/<scenario>/<dataset>/map.png (static, OSM tiles: one map per filter, baseline, GA, PSO, DE and GWO,
+Writes results/<scenario>/<dataset>/map.png (static, OSM tiles: one map per filter, baseline, Allan variance, GA, PSO, DE and GWO,
 each with the GPS fixes and the ground truth) and map.html (interactive, all tracks in one map:
 pan, zoom and toggle tracks; needs a browser with internet). The EKF tracks are rerun on the CPU
 reference with the THETA0 and best thetas from <root>/<dataset>/<OPT>/runs.csv. Map tiles come from
@@ -29,7 +29,7 @@ import ekf
 from data_pipeline.geo import enu_to_latlon
 
 OPTIMIZERS = ["GA", "PSO", "DE", "GWO", "BO"]
-COLORS = {"truth": "#111111", "gps": "#7f7f7f", "baseline": "#555555",
+COLORS = {"truth": "#111111", "gps": "#7f7f7f", "baseline": "#555555", "allan": "#8c564b",
           "GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728", "BO": "#9467bd"}
 SECTION_COLORS = ["#e6ab02", "#e7298a", "#7570b3"]        # degraded GPS sections, in order
 TILE_CACHE = Path(".tile_cache")
@@ -63,9 +63,13 @@ def _track(theta):
 
 
 def best_runs(dataset, root):
-    """The dataset and [(name, label, theta)] for the baseline and the best seed (lowest objective) of every optimizer."""
+    """The dataset and [(name, label, theta)] for the baseline, the Allan-variance EKF (main.py's allan/runs.csv)
+    and the best seed (lowest objective) of every optimizer."""
     data = ekf.load_data(dataset)
     runs = [("baseline", "EKF, THETA0 (baseline)", data["theta0"])]
+    path = Path(root) / dataset / "allan" / "runs.csv"
+    if path.exists():
+        runs.append(("allan", "EKF, Allan variance", pd.read_csv(path)[ekf.THETA_NAMES].to_numpy(dtype=float)[0]))
     for name in OPTIMIZERS:
         path = Path(root) / dataset / name / "runs.csv"
         if path.exists():
@@ -165,7 +169,7 @@ def draw(dataset, root):
             ax.plot(sx, sy, color=SECTION_COLORS[k % len(SECTION_COLORS)], lw=7, alpha=0.45,
                     solid_capstyle="butt", label=section_label(sec), zorder=3)
         mx, my = _merc(*ll(xy))
-        ax.plot(mx, my, color=COLORS[name], lw=0.9 if gps_rmse > 10 else 1.5, ls="--" if name == "baseline" else "-",
+        ax.plot(mx, my, color=COLORS[name], lw=0.9 if gps_rmse > 10 else 1.5, ls="--" if name in ("baseline", "allan") else "-",
                 label=f"EKF ({rm:.2f} m)", zorder=4)
         ax.set_xlim(xl, xr)
         ax.set_ylim(yb, yt)

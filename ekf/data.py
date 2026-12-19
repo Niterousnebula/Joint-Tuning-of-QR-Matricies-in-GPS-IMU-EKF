@@ -109,8 +109,9 @@ def load_data(dataset=DEFAULT_DATASET, processed_dir=PROCESSED_DIR, allow_unread
 # Top speed of each platform, for the GPS plausibility rule (ekf.filter.OPTIONS["max_speed_ms"]); load_data
 # sets it for the dataset it loads, like THETA0 and the bounds. ETH and iNav-WHU are walking-speed platforms
 # (2-5 m/s in the ground truth); our rig's drives are cars (up to 24 m/s in the GPS), and at 6 m/s the rule
-# would reject almost every fix and the filter diverges.
-MAX_SPEED_MS = {"rig": 35.0}
+# would reject almost every fix and the filter diverges. PPC, UrbanNav and CardiffNav are cars too (CardiffNav
+# up to 80 km/h, 22 m/s, in its README).
+MAX_SPEED_MS = {"rig": 35.0, "ppc": 35.0, "urbannav": 35.0, "cardiffnav": 35.0}
 DEFAULT_MAX_SPEED_MS = 6.0
 
 

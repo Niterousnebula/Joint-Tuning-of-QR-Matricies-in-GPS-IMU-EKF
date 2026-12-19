@@ -1,13 +1,20 @@
 """Everything in one command: prepare the datasets, run every optimizer on each, build the
 tables and graphs.
 
-    python main.py                 # the full benchmark (GPU), resumable
+    python main.py                 # the default scenario, benchmark (GPU), resumable
     python main.py --plan          # prepare the datasets, print the plan and a time estimate
     python main.py --plots-only    # rebuild tables and figures from results/<scenario>/
     python main.py --smoke         # tiny budget into results_smoke/<scenario>/, checks the pipeline
 
+ALLAN (off): the Allan variance of each dataset's IMU (allan.py) into results/allan/, before and after the
+optimizers, and the Allan-variance EKF of step 3. Kept in the code; set ALLAN = True to bring them back.
+
 Scenarios (SCENARIOS below), results in results/<scenario>/:
-    benchmark (default) the two public iNav-WHU drives of "outages" and our three car drives of "rig".
+    benchmark (default) eight drives: the two public iNav-WHU drives of "outages", our three car drives
+              of "rig", and three public car drives in cities (URBAN), whose GPS comes from the receiver's
+              raw observations (RTKLIB single point, data_pipeline/rtklib.py), as it is, no added
+              sections: PPC-Dataset Nagoya run 1, UrbanNav Tokyo Odaiba and CardiffNav sequence 04
+              (tunnel-bridge). The five datasets run before are reused (resumable, below).
               ETH is left out: any GPS outage long enough to matter (65-130 s for 76.2 m of its slow
               flight) drifts by hundreds of metres to kilometres wherever it is placed.
     outages   eth, inavwhu/playground00 and inavwhu/street00 with the raw GPS, except three
@@ -32,17 +39,21 @@ pass, about 2.7x faster than one seed at a time); --no-seed-batch runs them one 
                     tolerance. Candidates that filterpy itself scores differently when started 1e-9 m away
                     (numerically chaotic) are reported and left out; at least half must be checked.
     2. baseline     THETA0 through the same fitness
-    3. GA, PSO, DE, GWO, BO: every seed, then the accounting check (n_evals = n_objective_evals =
+    3. allan        (ALLAN only) the Allan-variance EKF: THETA0 with the IMU white noise measured at rest (allan.theta),
+                    through the same fitness, not searched
+    4. GA, PSO, DE, GWO, BO: every seed, then the accounting check (n_evals = n_objective_evals =
                     convergence rows = MAX_EVALS), a warning if a best theta scores differently in the
                     search and in filterpy, and the mean NIS of every incumbent on the GPU
                     (ekf.response), kept as data
-    4. the dataset's table and convergence figure
+    5. the dataset's table and convergence figure
 
-and finally results/summary/: the table over all datasets, the significance, fixed-k convergence and
+and finally results/<scenario>/summary/: the table over all datasets, the significance, fixed-k convergence and
 parameter-spread tables and the summary figures (one panel per dataset); an OpenStreetMap map per dataset
 (plot_maps.py); the per-section metrics (plot_sections.py, outages only); and the out-of-sample check
 (held_out.py): every tuned theta scored by the CPU reference on new noise draws and on the other iNav-WHU
-drive (iNav-WHU), or on the other two car drives (rig).
+drive (iNav-WHU) or on the other two car drives (rig); the city drives have no held-out target (raw
+GPS, nothing to redraw, and no other drive of the same car); the baseline is scored there with each target's own THETA0 (and the
+Allan-variance EKF with its own Allan values, when ALLAN is on).
 
 Resumable: a seed whose runs.csv row, convergence curve and incumbents file are complete and carry
 the current ekf.BENCHMARK_VERSION is skipped, so the command can be stopped and started again;
@@ -57,12 +68,14 @@ import platform
 import subprocess
 import sys
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+import allan
 import ekf
 import held_out
 import plot_maps
@@ -75,12 +88,18 @@ SOURCES = ["eth", "inavwhu/playground00", "inavwhu/street00"]
 # Scenario rig: our own car drives (raw_data/rig/, data_pipeline/adapters/rig.py), raw GPS, truth = the
 # centre line of the OpenStreetMap road followed (data_pipeline/osm_truth.py).
 RIG = ["rig/carA", "rig/carB", "rig/carC"]
+# Public car drives in cities, GPS = RTKLIB single point from the raw RINEX, as it is (no added sections:
+# the city already degrades it, with gaps up to 111 s and CardiffNav's 35 s tunnel).
+URBAN = ["ppc/nagoya_run1", "urbannav/odaiba", "cardiffnav/seq04"]
 SCENARIOS = {
-    "benchmark": [sections_id(source) for source in SOURCES if source != "eth"] + RIG,
+    "benchmark": [sections_id(source) for source in SOURCES if source != "eth"] + RIG + URBAN,
     "outages": [sections_id(source) for source in SOURCES],
     "rig": RIG,
 }
 SCENARIO = "benchmark"
+ALLAN_DATASETS = [s for s in SOURCES if s != "eth"] + RIG + URBAN     # the drives of "benchmark"
+ALLAN_ROOTS = [Path("results") / s for s in SCENARIOS]                # where allan.py looks for tuned values
+ALLAN = False              # run allan.py and the Allan-variance EKF (off: the code is kept, nothing is written)
 DATASETS = SCENARIOS[SCENARIO]
 # Weight of NIS consistency in the objective per scenario (ekf.tuning.OBJECTIVE): 0 = RMSE_h alone.
 NIS_WEIGHT = {"benchmark": 1.0, "outages": 1.0, "rig": 1.0}
@@ -149,6 +168,17 @@ def check_configs():
                          + "\n  ".join(f"{k}: {v}" for k, v in got.items()))
     if next(iter(got.values()))[3] != "gpu":
         raise SystemExit("main.py needs BACKEND = 'gpu' in every config")
+
+
+def run_allan(smoke):
+    """allan.py into results/allan/, and the Allan-variance q per source dataset (allan.allan_q); an error in
+    it is printed and the run goes on without the Allan-variance EKF."""
+    try:
+        return allan.allan_q(allan.main(ALLAN_DATASETS, ALLAN_ROOTS, results_root("allan", smoke)))
+    except Exception:
+        traceback.print_exc(file=sys.stdout)
+        say("  allan.py failed (above); the optimizers are not affected. Rerun it with `python allan.py`.")
+        return {}
 
 
 def results_root(scenario, smoke=False):
@@ -261,24 +291,29 @@ def validate(data, out, population, n_candidates, n_workers):
     return summary
 
 
-def baseline(data, out):
+def fixed(data, out, name, theta, rmse_base=None):
+    """One EKF run of a fixed theta through the same fitness: baseline (THETA0, rmse_base None) or allan
+    (THETA0 with the Allan-variance q). Not searched, so not held to the search box."""
     if (out / "runs.csv").exists():
         r = pd.read_csv(out / "runs.csv").iloc[0]
-        if current(r):
-            say(f"  baseline: already done (RMSE_h {r['rmse_h']:.4f} m, raw GPS {r['rmse_gps']:.4f} m)")
+        if current(r) and np.allclose(r[list(ekf.THETA_NAMES)].to_numpy(float), theta):
+            say(f"  {name}: already done (RMSE_h {r['rmse_h']:.4f} m, raw GPS {r['rmse_gps']:.4f} m)")
             return {"rmse_h": float(r["rmse_h"]), "rmse_gps": float(r["rmse_gps"])}
-        (out / "runs.csv").unlink()                     # written by older code: score it again
+        (out / "runs.csv").unlink()                     # older code or another theta: score it again
     rmse_gps = ekf.gps_rmse(data)
-    with ekf.make_cost_fn(data, max_evals=1) as tracker:
-        tracker(ekf.THETA0)
-        row, _ = ekf.run_summary(data, tracker, "baseline", 0, rmse_gps=rmse_gps, population_size=1)
-        rmse_base = row["rmse_h"]
-        row.update(delta_vs_baseline=0.0, improvement_vs_baseline_pct=0.0)
+    with ekf.make_cost_fn(data, max_evals=1, lower=np.minimum(ekf.LOWER, theta),
+                          upper=np.maximum(ekf.UPPER, theta)) as tracker:
+        tracker(theta)
+        row, _ = ekf.run_summary(data, tracker, name, 0, rmse_gps=rmse_gps, rmse_baseline=rmse_base,
+                                 population_size=1)
+        rmse_base = row["rmse_h"] if rmse_base is None else rmse_base
+        if name == "baseline":
+            row.update(delta_vs_baseline=0.0, improvement_vs_baseline_pct=0.0)
         ekf.save_run(out, row, tracker)
-    say(f"  baseline: THETA0 score {row['fitness']:.4f}, RMSE_h {rmse_base:.4f} m, mean NIS {row['mean_nis']:.2f} "
+    say(f"  {name}: score {row['fitness']:.4f}, RMSE_h {row['rmse_h']:.4f} m, mean NIS {row['mean_nis']:.2f} "
         f"(consistent: {row['nis_dof']}; degraded sections {row['mean_nis_degraded']:.2f}, rest {row['mean_nis_clean']:.2f}), "
         f"raw GPS {rmse_gps:.4f} m last fix held ({row['rmse_gps_interp']:.4f} m interpolated)")
-    return {"rmse_h": rmse_base, "rmse_gps": rmse_gps}
+    return {"rmse_h": row["rmse_h"], "rmse_gps": rmse_gps}
 
 
 def step_seconds(per_pass):
@@ -350,8 +385,8 @@ def run_optimizer(name, data, out, smoke, seed_batch=SEED_BATCH):
     return {"seeds_run": to_run, "search_s": t_search, "incumbents_s": t_inc, "checks": checks}
 
 
-def plan(datasets, smoke, seed_batch=SEED_BATCH):
-    population, _, seeds = budget_of("GA", smoke)
+def plan(datasets, root, smoke, seed_batch=SEED_BATCH):
+    population, max_evals, seeds = budget_of("GA", smoke)
     per_pass = population * (len(seeds) if seed_batch else 1)
     say(f"Plan (estimate from the dataset sizes; GPU time scales with EKF steps per candidate; {per_pass} "
         f"candidates per GPU pass{', seeds side by side' if seed_batch else ''}):")
@@ -359,7 +394,8 @@ def plan(datasets, smoke, seed_batch=SEED_BATCH):
     for ds in datasets:
         n_pred, n_upd = dataset_steps(ds)
         per_cand = (n_pred + n_upd) * step_seconds(per_pass)
-        evals = sum(budget_of(o, smoke)[1] * len(budget_of(o, smoke)[2]) for o in OPTIMIZERS)
+        evals = max_evals * sum(seed_state(root / ds / o, s, max_evals, population) != "done"
+                                for o in OPTIMIZERS for s in seeds)     # finished seeds are reused
         search = evals * per_cand
         extra = 0.05 * search                       # baseline, validation, re-scoring, incumbents' NIS
         total += search + extra
@@ -394,7 +430,7 @@ def main():
     if not a.plots_only:
         prepare(a.datasets)
     if a.plan:
-        plan(a.datasets, a.smoke, a.seed_batch)
+        plan(a.datasets, results_root(a.scenario, a.smoke), a.smoke, a.seed_batch)
         return
     root = results_root(a.scenario, a.smoke)
     if a.plots_only:
@@ -402,6 +438,8 @@ def main():
         plot_maps.main(a.datasets, root)
         plot_sections.main(a.datasets, root)
         held_out.main(a.datasets, root, a.optimizers)    # scores only what held_out.csv is missing
+        if ALLAN:
+            run_allan(a.smoke)
         return
 
     branch = git("rev-parse", "--abbrev-ref", "HEAD")
@@ -445,6 +483,10 @@ def main():
     try:
         say(f"\n######## main.py {session['started']} | {a.scenario}: {', '.join(a.datasets)} | {', '.join(a.optimizers)} | "
             f"GPU {session['environment']['gpu']} ########")
+        allan_q = {}
+        if ALLAN:
+            say("\n==================== Allan variance of the IMU at rest (allan.py) ====================")
+            allan_q = run_allan(a.smoke)
         for ds in a.datasets:
             t_ds = time.perf_counter()
             n_pred, n_upd = dataset_steps(ds)
@@ -458,7 +500,14 @@ def main():
                 raise SystemExit(f"{ds}: GPU vs filterpy validation failed; see {out / 'validation'}")
             info = {"theta0": dict(zip(ekf.THETA_NAMES, data["theta0"].tolist())),
                     "max_speed_ms": ekf.filter.OPTIONS["max_speed_ms"],
-                    "validation": val, "baseline": baseline(data, out / "baseline"), "optimizers": {}}
+                    "validation": val, "baseline": fixed(data, out / "baseline", "baseline", ekf.THETA0),
+                    "optimizers": {}}
+            theta_allan = allan.theta(ds, data, allan_q)
+            if theta_allan is None and ALLAN:
+                say("  allan: no Allan-variance values for this IMU (see results/allan/allan.md); skipped")
+            elif theta_allan is not None:
+                info["allan"] = fixed(data, out / "allan", "allan", theta_allan, info["baseline"]["rmse_h"])
+                info["theta_allan"] = dict(zip(ekf.THETA_NAMES, theta_allan.tolist()))
             for name in a.optimizers:
                 info["optimizers"][name] = run_optimizer(name, data, out / name, a.smoke, a.seed_batch)
                 session["datasets_done"][ds] = info
@@ -475,6 +524,9 @@ def main():
         say("\n==================== out-of-sample check (held_out.py, CPU reference) ====================")
         held_out.main(a.datasets, root, a.optimizers)
         session["held_out_s"] = time.perf_counter() - t_ho
+        if ALLAN:
+            say("\n==================== Allan variance, with the tuned values (allan.py) ====================")
+            run_allan(a.smoke)
         session["finished"] = datetime.now().isoformat(timespec="seconds")
         session["wall_clock_s"] = time.perf_counter() - t_all
         save_manifest()

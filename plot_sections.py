@@ -4,7 +4,7 @@
     python plot_sections.py --datasets eth_outages_s0
 
 The datasets keep the raw GPS except three sections of 250 ft of travel (make_noisy_gps.py --sections):
-about 5 m added error, about 15 m, and a complete outage. For the baseline (THETA0) and the best seed
+about 5 m added error, about 15 m, and a complete outage. For the baseline (THETA0), the Allan-variance EKF and the best seed
 of every optimizer, rerun on the filterpy reference, per section:
 
     gps_rmse_h     the GPS fixes' horizontal error in the section (none in an outage)
@@ -134,6 +134,8 @@ def markdown(table):
 def draw_rows(axes_rows, items):
     """One row of panels per dataset, one panel per section: error against time from the section's start."""
     for axes, (dataset, data, sections, curves) in zip(axes_rows, items):
+        for ax in axes[len(sections):]:             # a dataset with fewer sections (CardiffNav)
+            ax.axis("off")
         t = data["t_true"]
         fix_err = fix_errors(data["t_gps"], data["p_gps"], data)
         for k, (ax, s) in enumerate(zip(axes, sections)):
@@ -144,8 +146,8 @@ def draw_rows(axes_rows, items):
             ax.plot(data["t_gps"][f] - t0, fix_err[f], ".", ms=2.5, color=COLORS["gps"], alpha=0.6, label="GPS fix error")
             w = (t >= lo) & (t <= hi)
             for name, err in curves.items():
-                ax.plot(t[w] - t0, err[w], color=COLORS[name], lw=1.3, ls="--" if name == "baseline" else "-",
-                        label="baseline (THETA0)" if name == "baseline" else name)
+                ax.plot(t[w] - t0, err[w], color=COLORS[name], lw=1.3, ls="--" if name in ("baseline", "allan") else "-",
+                        label={"baseline": "baseline (THETA0)", "allan": "Allan-variance EKF"}.get(name, name))
             top = max(float(np.nanmax([e[w].max() for e in curves.values()])), 1.0)
             if s["kind"] == "noise":
                 top = max(top, float(np.percentile(fix_err[f], 95)) if f.any() else 0.0)

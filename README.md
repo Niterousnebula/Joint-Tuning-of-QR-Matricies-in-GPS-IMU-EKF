@@ -39,11 +39,19 @@ One command prepares the datasets, runs GA, PSO, DE, GWO and BO on each of them,
 python main.py                      # scenario "benchmark" (the default)
 ```
 
+Every dataset is filtered three ways, and the tables put them side by side:
+
+| Row | What it is |
+|---|---|
+| raw GPS | the fixes alone, the last one held until the next (column "raw GPS" of every table) |
+| `baseline` | the EKF with the dataset's `THETA0` |
+| GA, PSO, DE, GWO, BO | the EKF with the θ each optimizer tuned, 10 seeds each |
+
 A scenario is a set of datasets with its own results folder, `results/<scenario>/` (`SCENARIOS` in `main.py`):
 
 | Scenario | GPS | Results |
 |---|---|---|
-| `benchmark` (default) | The two public iNav-WHU drives of `outages` (`playground00`, `street00`) and our three car drives of `rig` (`carA`, `carB`, `carC`): 5 datasets. ETH is left out ([why](#why-eth-is-left-out)) | `results/benchmark/`, [Results: benchmark](#results-benchmark-version-2) |
+| `benchmark` (default) | 8 datasets: the two public iNav-WHU drives of `outages` (`playground00`, `street00`), our three car drives of `rig` (`carA`, `carB`, `carC`) and three public car drives in cities: PPC-Dataset Nagoya run 1, UrbanNav Tokyo Odaiba and CardiffNav sequence 04, GPS = RTKLIB single point from the receiver's raw observations, as it is, with no added sections ([below](#the-city-drives-three-public-drives-with-gps-from-raw-observations)). ETH is left out ([why](#why-eth-is-left-out)). The runs of the first five, finished on 6 December 2026, are reused: only the city drives are searched (`--plan`: about 4.7 h) | `results/benchmark/`, [Results: benchmark](#results-benchmark-version-2) (first five) |
 | `outages` | Raw GPS, except three sections of 250 ft (76.2 m) of travel: about 5 m added error, about 15 m, and a complete outage ([below](#scenario-outages-raw-gps-with-degraded-sections)) | `results/outages/`, [Results](#results) |
 | `rig` | Our own car drives `rig/carA`, `rig/carB`, `rig/carC`, raw GPS; truth = the centre line of the OpenStreetMap road followed ([below](#scenario-rig-our-own-car-drives)) | `results/rig/` (not run on its own; the cars are in `benchmark`) |
 
@@ -51,7 +59,7 @@ A scenario is a set of datasets with its own results folder, `results/<scenario>
 |---|---|
 | `--plan` | Prepares the datasets, then prints what would run and a time estimate |
 | `--smoke` | Tiny budget (population 4, 8 evaluations, seeds 1 and 2) into `results_smoke/<scenario>/`, to check the pipeline end to end |
-| `--scenario` | A scenario of `SCENARIOS` (default `outages`) |
+| `--scenario` | A scenario of `SCENARIOS` (default `benchmark`) |
 | `--plots-only` | Rebuilds the tables and figures from `results/<scenario>/` (and scores whatever the out-of-sample check is missing) |
 | `--datasets`, `--optimizers` | A subset, e.g. `--datasets eth_outages_s0 --optimizers PSO GWO` |
 | `--no-seed-batch` | Run the seeds of an optimizer one after another instead of side by side ([Batching](#batching-seeds-share-each-gpu-pass)) |
@@ -71,7 +79,7 @@ Then it writes `results/<scenario>/summary/`: one table over all datasets, the b
 
 **Time.** Version 1 (5 seeds) took 9.75 h on an RTX 4060 Laptop GPU for GA, PSO, DE and GWO, and 3.85 h for BO on an RTX 3050 Laptop GPU. Running several processes on one GPU gives no speedup (measured on the RTX 3050: two processes take twice as long per batch). Version 2 (10 seeds, every optimizer on the RTX 3050): about 36 min per optimizer and seed for the three datasets (ETH 2.5 min, each iNav-WHU drive 16–18 min), so about 31 h for the search and about 30 min for the out-of-sample check, about 32 h in all. Leave the machine idle: the wall-clock times are part of the results (`t_total`).
 
-**Batching: seeds share each GPU pass.** One pass of the batched EKF costs nearly the same for 100 candidates as for several hundred, because at 100 the GPU mostly waits on the per-step launches. Measured on an RTX 4060 Laptop GPU (100 s of `rig/carB`): 2.9 µs per candidate and EKF step at 100 candidates, 1.9 at 200, 1.25 at 500 and 1.08 at 1,000. So `main.py` runs the 10 seeds of an optimizer side by side (`ekf.gpu.SeedBatch`): each seed keeps its own tracker, random stream and files, and their populations are scored together, 10 × 100 = 1,000 candidates per pass. Only one seed's own code runs at a time, so a seed's results are the ones it gets alone (checked: identical convergence histories for GA, PSO, DE, GWO and BO, side by side and one at a time). The GPU evaluator keeps only the positions it needs for the errors (about 2 per truth sample instead of one per IMU step), so 1,000 candidates fit in the 8 GB of a laptop GPU even on the iNav-WHU drives. `runs.csv` records `seeds_batched`; with seeds side by side `t_total` and `t_objective` are the times of the shared passes, not of one seed alone. `--plan` estimates the default scenario at about 11 h with batching and 29 h without (5 optimizers × 10 seeds × 1,000 evaluations on 5 datasets, RTX 4060 Laptop).
+**Batching: seeds share each GPU pass.** One pass of the batched EKF costs nearly the same for 100 candidates as for several hundred, because at 100 the GPU mostly waits on the per-step launches. Measured on an RTX 4060 Laptop GPU (100 s of `rig/carB`): 2.9 µs per candidate and EKF step at 100 candidates, 1.9 at 200, 1.25 at 500 and 1.08 at 1,000. So `main.py` runs the 10 seeds of an optimizer side by side (`ekf.gpu.SeedBatch`): each seed keeps its own tracker, random stream and files, and their populations are scored together, 10 × 100 = 1,000 candidates per pass. Only one seed's own code runs at a time, so a seed's results are the ones it gets alone (checked: identical convergence histories for GA, PSO, DE, GWO and BO, side by side and one at a time). The GPU evaluator keeps only the positions it needs for the errors (about 2 per truth sample instead of one per IMU step), so 1,000 candidates fit in the 8 GB of a laptop GPU even on the iNav-WHU drives. `runs.csv` records `seeds_batched`; with seeds side by side `t_total` and `t_objective` are the times of the shared passes, not of one seed alone. `--plan` estimated the `benchmark` scenario at about 11 h with batching and 29 h without (5 optimizers × 10 seeds × 1,000 evaluations on 5 datasets, RTX 4060 Laptop); it ran in 14.1 h.
 
 **Why ETH is left out.** ETH is a slow flight (1.87 km in 45 min), so 76.2 m of travel without GPS lasts 65–130 s, and its 10 Hz IMU cannot bridge that. Moving the outage was tried, on the filterpy reference with `THETA0` and the five version-1 best θ, at 21 positions from 55 % to 95 % of the path: the error at the end of the outage is hundreds of metres to tens of kilometres at every one of them, not only at the 75 % turn. The 50 m that the best version-1 run reached at 75 % was luck: the same θ gives 2.2 km when only the earlier noisy sections are removed. Shortening the outage brings the error down roughly with its square (at 10 s, about 50–140 m with the tuned θ), but no placement makes a 76.2 m outage meaningful there. The `outages` scenario still has ETH, for the version-1 results.
 
@@ -135,7 +143,7 @@ so a filter whose mean NIS equals the number of GPS channels used (dof: 6 on ETH
 ## Scenario `rig`: our own car drives
 
 ```bash
-python main.py --scenario rig       # the car drives alone; they are also in the default scenario "benchmark"
+python main.py --scenario rig       # the car drives alone; they are also in the scenario "benchmark"
 ```
 
 Three drives of our own sensor rig in a car, recorded on 5 December 2026 with `laptop_logger`. Each has a 100 Hz IMU with no magnetometer, and GNSS position, speed and course every 2 s. There is no reference system, so the ground truth is traced from the map.
@@ -171,6 +179,56 @@ Raw GPS against that truth (`n` fixes, horizontal error at each fix):
 | `rig/carB` | −2.34 | −3.51 | −5.00 | −8.00 | 1.00 | 1.50 | 0.00 |
 | `rig/carC` | −3.15 | −4.71 | −5.00 | −8.00 | 1.00 | 1.50 | 0.00 |
 
+## The city drives: three public drives with GPS from raw observations
+
+Part of scenario `benchmark` (`URBAN` in `main.py`):
+
+```bash
+python main.py --datasets ppc/nagoya_run1 urbannav/odaiba cardiffnav/seq04   # these alone
+```
+
+Three public car drives in city centres, each with a navigation-grade reference (RTK GNSS/INS) as ground truth and the receiver's raw observations instead of a position solution:
+
+| Dataset | Source | IMU | GNSS receiver | Ground truth |
+|---|---|---|---|---|
+| `ppc/nagoya_run1` | [PPC-Dataset](https://github.com/taroz/PPC-Dataset) (Nagoya, August 2024; MIT licence) | ADIS16505-2, 100 Hz | Septentrio mosaic-X5 | Applanix POS LV 220, 5 Hz |
+| `urbannav/odaiba` | [UrbanNav](https://github.com/IPNL-POLYU/UrbanNavDataset) Tokyo (Odaiba, December 2018; MIT licence) | Tamagawa-seiki TAG264, 50 Hz | u-blox F9P | Applanix POS LV620, 10 Hz |
+| `cardiffnav/seq04` | [CardiffNav](https://github.com/Erika1kuta/CardiffNav) sequence 04, tunnel–bridge (Cardiff, July 2025) | Microstrain 3DM-GX5-AHRS, 500 Hz | u-blox F9P | NovAtel SPAN-CPT7, 1 Hz |
+
+**GPS from raw observations.** None of the three publishes a position per epoch, only the receiver's raw measurements in RINEX, the standard text format for them. `data_pipeline/rtklib.py` runs RTKLIB's `rnx2rtkp` (2.4.3 b34, `tools/rtklib/rnx2rtkp.exe`) on them and computes each position from the satellite ranges alone, as a standalone receiver does (single-point positioning, SPP), and each velocity from the Doppler shifts. It uses GPS, GLONASS, Galileo, QZSS and BeiDou above 15° elevation with the broadcast orbits, the broadcast ionosphere model and a standard troposphere model, one fix per second (RTKLIB switches both models off by default; without them PPC's heights come out 17–29 m high). RAIM is on: when a solution fails RTKLIB's consistency check, the worst satellite is dropped and the solution is computed again. On PPC that gives 1,073 fixes instead of 818 and shortens the longest gap from 292 s to 111 s, at 5.4 m RMS error instead of 4.8 m. RTK, which corrects the receiver with a nearby base station and reaches centimetres, is not used, so the fixes have the metre-level error of a normal receiver. The filter gets all six channels (dof = 6). `THETA0`'s `log_r_xy` and `log_r_z` come from RTKLIB's reported σ (`std_e`, `std_n`, `std_u`); `log_r_vel` keeps the ETH value. The solution is saved next to the observations (`spp.pos`) and computed again only when the options in `rtklib.py` change. The processed dataset is not rebuilt by itself: after changing them, delete `processed_data/<dataset>/`.
+
+**No added sections.** The three drives run on their GPS as it is: the city already degrades it (multipath, blocked satellites, gaps of up to 111 s, and CardiffNav's 35 s drive through the 715 m Queen's Gate Tunnel on the A4232 in Cardiff Bay, 42.9–77.9 s). They come from three different cars and IMUs, and raw GPS has no noise to redraw, so the [out-of-sample check](#out-of-sample-check) has no target for them; their results are on the tuning data only.
+
+**What dominates the error.** While fixes arrive, the `THETA0` filter stays within 1–5 m of the truth. The RMSE is set by the drives' own GPS gaps. On CardiffNav the car crosses a 35 s tunnel at 22 m/s: the `THETA0` filter leaves it 1.3 km off, and raw GPS (last fix held) is up to 0.75 km off. PPC has gaps of 111, 101, 57 and 49 s in the city centre, Odaiba of 79, 61, 46 and 36 s. Raw GPS with the last fix held scores RMSE_h 34 m on PPC, 18 m on Odaiba and 197 m on CardiffNav for the same reason.
+
+**Why raw GPS wins on Odaiba.** On Odaiba, raw GPS with the last fix held scores slightly better than the tuned filters, and the best optimizers are close behind it. This is the nature of the data: each of the drive's four longest GPS gaps (46, 36, 61 and 79 s) falls on a stop of the car, at 201–277, 377–477, 742–798 and 857–923 s. A fix held while the car stands still stays almost exactly right, while the EKF has nothing to tell it the car is still and drifts on the IMU until the fixes return.
+
+Raw GPS against the ground truth (horizontal error at each fix):
+
+| Dataset | Distance, duration | IMU rate | Fixes (share of seconds) | RMSE_h | Median | 95 % | Max | Longest gap | Speed, time at rest |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `ppc/nagoya_run1` | 4.46 km, 1,530 s | 100 Hz | 1,073 (70 %) | 5.39 m | 1.58 m | 10.6 m | 44 m | 111 s | up to 12.4 m/s; at rest 702 s in all, the first 48 s |
+| `urbannav/odaiba` | 6.48 km, 1,241 s | 50 Hz | 900 (73 %) | 4.92 m | 2.36 m | 9.3 m | 49 m | 79 s | up to 16.7 m/s; at rest 421 s, the first 7.9 s |
+| `cardiffnav/seq04` | 2.48 km, 160 s (truth for 142 s) | 500 Hz | 108 (77 %) | 3.01 m | 2.01 m | 3.7 m | 19 m | 35 s (the 715 m tunnel) | up to 22.2 m/s; the first 1.9 s only |
+
+**Reading the data** (`data_pipeline/adapters/ppc.py`, `urbannav.py`, `cardiffnav.py`; every choice is also in each `meta.json`):
+- Time is GPS time everywhere. CardiffNav's ground truth and IMU are stamped in UNIX UTC; GPS time is that plus 18 s, which the fixes confirm (median error 2.8 m against the truth at 18 s, 21 m at 17 s, 16 m at 19 s).
+- The IMU is kept as logged; all three frames are right-handed, which is all the filter needs. How the axes were checked: at rest, az shows the sign of g; the correlation of gyro z with the truth's heading rate (clockwise) shows the sign of z; that of ax with the change of speed shows the sign of x. PPC: x forward, y left, z up (az = +g, −0.999, +0.97), although its README says y right, z down. UrbanNav: x forward, y right, z down (az = −g, +0.99, +0.94). CardiffNav: x backward, y left, z down (az = −g, +0.996, −0.84).
+- CardiffNav's gyro correlation is highest with no time shift (0.996, against 0.98 at ±0.5 s), so its IMU and its truth share a clock.
+- CardiffNav's IMU is only in its 25.7 GB ROS bag. The first run reads `/imu/data` with the `rosbags` package (in `requirements.txt`) and saves it as `imu.csv` next to the bag, so later runs do not read the bag.
+- Ground truth: PPC and UrbanNav as published (position and ENU velocity); CardiffNav's 1 Hz ECEF converted to ENU, with velocity from the position differences. CardiffNav's bag starts 17 s after its truth and runs 18 s past its end, so 142 s of its 160 s are scored.
+- The car leaves 7.9 s into UrbanNav Odaiba and 1.9 s into CardiffNav sequence 04, so the 10 s "at rest" window of `THETA0` holds about 2 s and 8 s of driving; their `q_acc` and `q_gyro` start higher than their sensors'.
+
+**Time.** `python main.py --plan` estimates about 4.7 h of GPU search on an RTX 4060 Laptop (PPC 2.4 h, Odaiba 1.0 h, CardiffNav 1.3 h); the CPU validation, maps, sections and the out-of-sample check come on top.
+
+**Settings.** As in `rig`: w = 1, dof = 6 here, plausibility rule on with `max_speed_ms` = 35 m/s (`ekf.data.MAX_SPEED_MS`), all 7 parameters searched.
+
+**Getting the raw data** (not in git, about 30 GB). Each folder holds the files directly, without subfolders:
+- `raw_data/ppc/nagoya_run1/`: `imu.csv`, `reference.csv`, `rover.obs` and `base.nav` from `nagoya/run1/` of the PPC-Dataset zip (155 MB; OneDrive link in its README, which needs a browser).
+- `raw_data/urbannav/odaiba/`: `imu.csv`, `reference.csv`, `rover_ublox.obs` and `base.nav` from `Odaiba/` of `Tokyo_Data.zip` (4.1 GB; Dropbox link in the UrbanNav README). The LiDAR bag is not needed.
+- `raw_data/cardiffnav/seq04/`: the sequence 04 bag, any name ending in `.bag` (25.7 GB; Google Drive link in the CardiffNav README), plus `cardiff4_ecef.tum` from `GroundTruth/` and `cardiff4.obs` and `cardiff.nav` from `RINEX/` of the CardiffNav GitHub repo.
+- RTKLIB is not installed by pip: download the RTKLIB 2.4.3 b34 release from github.com/tomojitakasu/RTKLIB/releases and copy `bin/rnx2rtkp.exe` to `tools/rtklib/`. The binary runs on Windows.
+
 ## Optimizers
 
 All five use the same budget, the same decision vector and bounds, the same fitness and the GPU backend. Settings are in each `<NAME>_config.py`.
@@ -195,7 +253,8 @@ HISA, on the `hisa` branch, searches a different decision vector (initial biases
 |---|---|
 | `data/` | The cleaned ETH Zurich flight. Do not clean it again |
 | `raw_data/` | Raw files of every other dataset (not in git, large) |
-| `data_pipeline/` | Adapters that turn `raw_data/` into one canonical format, with an `ekf_ready` verdict per dataset; `osm_truth.py` traces the rig drives' ground truth on OpenStreetMap |
+| `data_pipeline/` | Adapters that turn `raw_data/` into one canonical format, with an `ekf_ready` verdict per dataset; `osm_truth.py` traces the rig drives' ground truth on OpenStreetMap; `rtklib.py` computes the GPS fixes of the urban drives from their raw observations |
+| `tools/rtklib/` | `rnx2rtkp.exe` of RTKLIB 2.4.3 b34, used by `data_pipeline/rtklib.py` |
 | `processed_data/` | The pipeline's output, one folder per dataset (generated, ignored by git). The EKF reads only this |
 | `ekf/data.py` | `load_data(dataset)` from `processed_data/` (a derived dataset reads IMU and truth from its source), the per-dataset `THETA0`, dataset selection, `degrade_gps`, and `perturb`/`PERTURBATIONS` for `ekf.robustness` |
 | `ekf/filter.py` | The EKF, built on `filterpy.kalman.ExtendedKalmanFilter` |
@@ -219,9 +278,9 @@ HISA, on the `hisa` branch, searches a different decision vector (initial biases
 
 ```bash
 pip install -r requirements.txt
-python reset.py                                 # remove the current scenario's results and datasets (asks first)
 python main.py --plan                           # prepare the datasets; what the benchmark will do, and how long
-python main.py                                  # the full benchmark
+python main.py                                  # the default scenario (benchmark), reusing finished runs
+# python reset.py                               # only to start over: removes results/benchmark/ (asks first)
 
 # single pieces
 python run_baseline.py                          # ETH Zurich flight
@@ -267,7 +326,7 @@ costs = cost_fn.evaluate_many(population)         # 200 candidates -> one batche
 
 ## Results: benchmark (version 2)
 
-`python main.py` (scenario `benchmark`) on an RTX 4060 Laptop GPU, 6 December 2026: GA, PSO, DE, GWO and BO, population 100, 1,000 evaluations × seeds 1–10, seeds side by side (1,000 candidates per GPU pass), on the two iNav-WHU drives with degraded sections and our three car drives. 14.1 h in all. The GPU-vs-filterpy check passed on all five datasets (largest difference 5.7 × 10⁻⁷; 1–4 numerically chaotic candidates left out per dataset). Full tables in [`results/benchmark/summary/`](results/benchmark/summary/).
+`python main.py --scenario benchmark` on an RTX 4060 Laptop GPU, 6 December 2026: GA, PSO, DE, GWO and BO, population 100, 1,000 evaluations × seeds 1–10, seeds side by side (1,000 candidates per GPU pass), on the two iNav-WHU drives with degraded sections and our three car drives. 14.1 h in all. The GPU-vs-filterpy check passed on all five datasets (largest difference 5.7 × 10⁻⁷; 1–4 numerically chaotic candidates left out per dataset). Full tables in [`results/benchmark/summary/`](results/benchmark/summary/).
 
 **Whole-drive RMSE_h (m), mean over 10 seeds** (± std in `results_table.md`). Raw GPS "hold" keeps the last fix (what GPS alone gives in real time); "interp." draws a line between fixes, which uses future data.
 

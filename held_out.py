@@ -1,6 +1,6 @@
 """Out-of-sample check: every tuned theta scored on data it was not tuned on (main.py runs it last).
 
-    python held_out.py                      # every dataset of main.py's default scenario (benchmark)
+    python held_out.py                      # every dataset of main.py's default scenario (main.SCENARIO)
     python held_out.py --datasets inavwhu/street00_outages_s0
     python held_out.py --scenario rig       # our own car drives only
 
@@ -35,6 +35,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+import allan
 import ekf
 from make_noisy_gps import sections_id
 from plot_response import COLORS, OPTIMIZERS, fmt_cell, mwu
@@ -104,48 +105,42 @@ def tuned_thetas(root, dataset, optimizers):
     return out, (pd.concat(rows, ignore_index=True) if rows else pd.DataFrame())
 
 
-def _complete(path, runs, n_targets):
-    """held_out.csv exists, is current and covers every run on every target."""
-    if not path.exists():
-        return False
-    h = pd.read_csv(path)
-    if "benchmark_version" not in h or (h["benchmark_version"] != ekf.BENCHMARK_VERSION).any():
-        return False
-    have = set(zip(h.loc[h["kind"] != "tuning", "optimizer"], h.loc[h["kind"] != "tuning", "seed"],
-                   h.loc[h["kind"] != "tuning", "target"]))
-    want = {(o, s) for o, s, _ in runs} | {("baseline", 0)}
-    return len(have) == len(want) * n_targets and {(o, s) for o, s, _ in have} == want
-
-
 def compute(root, dataset, optimizers=OPTIMIZERS, workers=None, force=False):
-    """held_out.csv for one tuning dataset (skipped when already complete)."""
+    """held_out.csv for one tuning dataset. The rows of a current held_out.csv are kept and only the missing
+    (run, target) pairs are scored. On each target the baseline is the target's own THETA0 and allan its own
+    Allan-variance theta (allan.theta, from the allan.csv next to root)."""
     root = Path(root)
     path = root / dataset / "held_out.csv"
     runs, run_rows = tuned_thetas(root, dataset, optimizers)
-    tg = targets(dataset)
     if not runs:
         print(f"{dataset}: no runs to check")
         return None
-    if not force and _complete(path, runs, len(tg)):
-        print(f"  held-out: {path} is complete")
-        return pd.read_csv(path)
+    old = pd.read_csv(path) if path.exists() and not force else pd.DataFrame()
+    if len(old) and ("benchmark_version" not in old or (old["benchmark_version"] != ekf.BENCHMARK_VERSION).any()):
+        old = pd.DataFrame()                            # written by older code: score everything again
+    old = old[old["kind"] != "tuning"] if len(old) else old
+    have = set(zip(old["optimizer"], old["seed"], old["target"])) if len(old) else set()
+    q = allan.q_of(root.parent / "allan")
     workers = workers or max(1, min(14, (os.cpu_count() or 2) - 2))
     rows = [{"optimizer": r["optimizer"], "seed": int(r["seed"]), "target": dataset, "kind": "tuning",
              "noise_seed": 0, **{k: r.get(k, np.nan) for k in KEYS if k != "ok"}, "ok": bool(r["rmse_h"] < ekf.PENALTY)}
             for _, r in run_rows.iterrows()]
-    for target, kind, noise_seed in tg:
+    for target, kind, noise_seed in targets(dataset):
         data = ekf.load_data(target)
-        thetas = [th for _, _, th in runs] + [data["theta0"]]
-        labels = [(o, s) for o, s, _ in runs] + [("baseline", 0)]
-        print(f"  held-out: {dataset} -> {target} ({kind}): {len(thetas)} theta on the CPU reference, "
+        fixed = [("baseline", 0, data["theta0"]), ("allan", 0, allan.theta(target, data, q))]
+        todo = [(o, s, th) for o, s, th in runs + [f for f in fixed if f[2] is not None]]
+        todo = [(o, s, th) for o, s, th in todo if (o, s, target) not in have]
+        if not todo:
+            continue
+        print(f"  held-out: {dataset} -> {target} ({kind}): {len(todo)} theta on the CPU reference, "
               f"{workers} workers", flush=True)
-        with Pool(min(workers, len(thetas)), initializer=_init,
+        with Pool(min(workers, len(todo)), initializer=_init,
                   initargs=(data, dict(ekf.filter.OPTIONS), dict(ekf.tuning.OBJECTIVE))) as pool:
-            scores = pool.map(_score, thetas)
-        for (o, s), sc in zip(labels, scores):
+            scores = pool.map(_score, [th for _, _, th in todo])
+        for (o, s, _), sc in zip(todo, scores):
             rows.append({"optimizer": o, "seed": s, "target": target, "kind": kind, "noise_seed": noise_seed,
                          **dict(zip(KEYS, sc))})
-    out = pd.DataFrame(rows)
+    out = pd.concat([pd.DataFrame(rows), old.drop(columns="benchmark_version", errors="ignore")], ignore_index=True)
     out["benchmark_version"] = ekf.BENCHMARK_VERSION
     out.to_csv(path, index=False)
     print(f"wrote {path}")
@@ -179,9 +174,12 @@ def summary(root, datasets, optimizers=OPTIMIZERS):
         b_new = base[base["kind"] == kind]
         what = "new-noise draws" if kind == "new noise" else f"other drives ({', '.join(b_new['target'])})"
         Kind = kind.capitalize()
+        a_new = h[(h["optimizer"] == "allan") & (h["kind"] == kind)]
         lines += [f"**{ds}**: baseline THETA0 on the {what}: score "
                   f"{b_new['fitness'].mean():.3f}, RMSE_h {b_new['rmse_h'].mean():.3f} m "
-                  f"(each {', '.join(f'{v:.2f}' for v in b_new['rmse_h'])} m)", "",
+                  f"(each {', '.join(f'{v:.2f}' for v in b_new['rmse_h'])} m)"
+                  + (f"; Allan-variance EKF: score {a_new['fitness'].mean():.3f}, RMSE_h {a_new['rmse_h'].mean():.3f} m"
+                     if len(a_new) else ""), "",
                   f"| Rank | Optimizer | Score, tuning data | Score, {kind} | RMSE_h tuning (m) | RMSE_h {kind} (m) | "
                   f"{Kind} / tuning RMSE_h | p vs best ({kind}) |" + (" RMSE_h other drive (m) |" if len(other) else ""),
                   "|---:|---|---:|---:|---:|---:|---:|---:|" + ("---:|" if len(other) else "")]
@@ -223,7 +221,7 @@ def figure(root, datasets, optimizers, path):
     for ax, ds in zip(axes[0], datasets):
         h = pd.read_csv(Path(root) / ds / "held_out.csv")
         tune, new = per_seed(h, "tuning"), per_seed(h, rank_kind(h))
-        names = [o for o in optimizers if o in set(new["optimizer"])] + ["baseline"]
+        names = [o for o in [*optimizers, "baseline", "allan"] if o in set(new["optimizer"])]
         for i, o in enumerate(names):
             c = COLORS[o]
             t, n = tune[tune["optimizer"] == o], new[new["optimizer"] == o]
@@ -248,7 +246,9 @@ def figure(root, datasets, optimizers, path):
 
 def main(datasets, root, optimizers=OPTIMIZERS, workers=None, force=False):
     for ds in datasets:
-        if (Path(root) / ds).exists():
+        if not targets(ds):
+            print(f"  held-out: {ds} has no held-out target (no other drive of its car, no noise to redraw)")
+        elif (Path(root) / ds).exists():
             compute(root, ds, optimizers, workers, force)
     summary(root, datasets, optimizers)
 

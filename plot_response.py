@@ -36,8 +36,9 @@ from scipy.stats import mannwhitneyu
 from ekf import THETA_NAMES
 
 OPTIMIZERS = ["GA", "PSO", "DE", "GWO", "BO"]
-GROUPS = ["baseline", *OPTIMIZERS]
-COLORS = {"baseline": "#555555", "GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728", "BO": "#9467bd"}
+FIXED = {"baseline": "baseline (THETA0)", "allan": "Allan-variance EKF"}    # one run each, not searched
+GROUPS = [*FIXED, *OPTIMIZERS]
+COLORS = {"baseline": "#555555", "allan": "#8c564b", "GA": "#1f77b4", "PSO": "#ff7f0e", "DE": "#2ca02c", "GWO": "#d62728", "BO": "#9467bd"}
 
 # Table columns in the fixed order: objective, accuracy, consistency, convergence, compute
 TABLE = [("fitness", "Optimizer score"),
@@ -135,7 +136,7 @@ def table(runs):
 # ---------------------------------------------------------------------------
 def dataset_figures(out, dataset, optimizers=OPTIMIZERS):
     out = Path(out)
-    runs, curves = load_runs(out, ["baseline", *optimizers])
+    runs, curves = load_runs(out, [*FIXED, *optimizers])
     if runs.empty:
         print(f"{out}: no runs.csv yet")
         return
@@ -161,7 +162,7 @@ def dataset_figures(out, dataset, optimizers=OPTIMIZERS):
 def plot_convergence(out, dataset, runs, curves):
     fig, ax = plt.subplots(figsize=(9, 5.5))
     for name, by_seed in curves.items():
-        if name == "baseline" or not by_seed:
+        if name in FIXED or not by_seed:
             continue
         n = max(len(c) for c in by_seed.values())
         stack = np.full((len(by_seed), n), np.nan)
@@ -171,9 +172,12 @@ def plot_convergence(out, dataset, runs, curves):
         ax.plot(np.arange(1, n + 1), np.nanmedian(stack, axis=0), color=COLORS[name], lw=2.2,
                 label=f"{name} (median of {len(by_seed)} seeds)")
     col, label = objective(runs)
+    for name, label_ in FIXED.items():
+        r = runs[runs["optimizer"] == name]
+        if len(r):
+            ax.axhline(r[col].iloc[0], color=COLORS[name], ls="--", lw=1.2, label=label_)
     base = runs[runs["optimizer"] == "baseline"]
     if len(base):
-        ax.axhline(base[col].iloc[0], color=COLORS["baseline"], ls="--", lw=1.2, label="Baseline EKF (THETA0)")
         if col == "rmse_h":
             ax.axhline(base["rmse_gps"].iloc[0], color="k", ls=":", lw=1.2, label="Raw GPS")
     ax.set_xlabel("Fitness evaluations k (full-flight EKF runs)")
@@ -191,7 +195,7 @@ def summary_convergence(root, datasets, optimizers, out):
     """Best-so-far objective against evaluations: each optimizer's median over seeds, band = min to max."""
     fig, axes = plt.subplots(1, len(datasets), figsize=(6 * len(datasets), 4.8), squeeze=False)
     for ax, ds in zip(axes[0], datasets):
-        runs, curves = load_runs(root / ds, ["baseline", *optimizers])
+        runs, curves = load_runs(root / ds, [*FIXED, *optimizers])
         for name in optimizers:
             by_seed = curves.get(name, {})
             if not by_seed:
@@ -202,12 +206,14 @@ def summary_convergence(root, datasets, optimizers, out):
             ax.fill_between(k, stack.min(axis=0), stack.max(axis=0), color=COLORS[name], alpha=0.15, lw=0)
             ax.plot(k, np.median(stack, axis=0), color=COLORS[name], lw=2, label=name)
         col, label = objective(runs)
-        base = runs[runs["optimizer"] == "baseline"]
-        if len(base):
-            ax.axhline(base[col].iloc[0], color=COLORS["baseline"], ls="--", lw=1.2, label="baseline (THETA0)")
-        final = runs[runs["optimizer"] != "baseline"][col]
-        if len(final) and len(base):                 # zoom on the part where the optimizers differ
-            lo, hi = final.min(), max(base[col].iloc[0], final.max())
+        fixed = runs[runs["optimizer"].isin(FIXED)]
+        for name, label_ in FIXED.items():
+            r = runs[runs["optimizer"] == name]
+            if len(r):
+                ax.axhline(r[col].iloc[0], color=COLORS[name], ls="--", lw=1.2, label=label_)
+        final = runs[~runs["optimizer"].isin(FIXED)][col]
+        if len(final) and len(fixed):                # zoom on the part where the optimizers differ
+            lo, hi = final.min(), max(fixed[col].max(), final.max())
             ax.set_ylim(lo - 0.15 * (hi - lo), hi + 0.25 * (hi - lo))
         ax.set_title(f"{ds}\nraw GPS RMSE_h {runs['rmse_gps'].iloc[0]:.2f} m", fontsize=10)
         ax.set_xlabel("evaluations k")
@@ -223,7 +229,7 @@ def summary_consistency(root, datasets, optimizers, out):
     """The two measures: RMSE_h against mean NIS, one dot per seed, a diamond per optimizer mean."""
     fig, axes = plt.subplots(1, len(datasets), figsize=(6 * len(datasets), 4.8), squeeze=False)
     for ax, ds in zip(axes[0], datasets):
-        runs, _ = load_runs(root / ds, ["baseline", *optimizers])
+        runs, _ = load_runs(root / ds, [*FIXED, *optimizers])
         dof = float(runs["nis_dof"].iloc[0]) if "nis_dof" in runs else np.nan
         for name in optimizers:
             r = runs[runs["optimizer"] == name]
@@ -232,10 +238,11 @@ def summary_consistency(root, datasets, optimizers, out):
             ax.scatter(r["mean_nis"], r["rmse_h"], s=28, color=COLORS[name], alpha=0.45)
             ax.scatter(np.exp(np.log(r["mean_nis"]).mean()), r["rmse_h"].mean(), s=150, marker="D",
                        color=COLORS[name], edgecolors="k", label=name)
-        base = runs[runs["optimizer"] == "baseline"]
-        if len(base):
-            ax.scatter(base["mean_nis"], base["rmse_h"], s=180, marker="*", color=COLORS["baseline"],
-                       edgecolors="k", label="baseline (THETA0)", zorder=5)
+        for name, label_ in FIXED.items():
+            r = runs[runs["optimizer"] == name]
+            if len(r):
+                ax.scatter(r["mean_nis"], r["rmse_h"], s=180, marker="*", color=COLORS[name],
+                           edgecolors="k", label=label_, zorder=5)
         if np.isfinite(dof):
             ax.axvline(dof, color="k", ls=":", lw=1.2, label=f"consistent: NIS = {dof:g}")
         ax.set_xscale("log")
@@ -254,7 +261,7 @@ def summary_tradeoff(root, datasets, optimizers, out):
     """Final accuracy against convergence speed: one dot per seed, a diamond per optimizer mean."""
     fig, axes = plt.subplots(1, len(datasets), figsize=(6 * len(datasets), 4.8), squeeze=False)
     for ax, ds in zip(axes[0], datasets):
-        runs, _ = load_runs(root / ds, ["baseline", *optimizers])
+        runs, _ = load_runs(root / ds, [*FIXED, *optimizers])
         for name in optimizers:
             r = runs[runs["optimizer"] == name]
             if not len(r):
@@ -262,10 +269,11 @@ def summary_tradeoff(root, datasets, optimizers, out):
             ax.scatter(r["rmse_h"], r["evals_to_converge"], s=28, color=COLORS[name], alpha=0.45)
             ax.scatter(r["rmse_h"].mean(), r["evals_to_converge"].mean(), s=150, marker="D", color=COLORS[name],
                        edgecolors="k", label=f"{name}  (mean NIS {r['mean_nis'].mean():.2f})")
-        base = runs[runs["optimizer"] == "baseline"]
-        if len(base):
-            ax.axvline(base["rmse_h"].iloc[0], color=COLORS["baseline"], ls="--", lw=1.2,
-                       label=f"baseline {base['rmse_h'].iloc[0]:.2f} m")
+        for name, label_ in FIXED.items():
+            r = runs[runs["optimizer"] == name]
+            if len(r):
+                ax.axvline(r["rmse_h"].iloc[0], color=COLORS[name], ls="--", lw=1.2,
+                           label=f"{label_} {r['rmse_h'].iloc[0]:.2f} m")
         dof = int(runs["nis_dof"].iloc[0]) if "nis_dof" in runs else None
         ax.set_title(f"{ds}" + (f"  (consistent filter: NIS = {dof})" if dof else ""), fontsize=10)
         ax.set_xlabel("final RMSE_h (m)   ← better")
@@ -286,7 +294,7 @@ def summary(root, datasets, optimizers=OPTIMIZERS):
     out.mkdir(parents=True, exist_ok=True)
     rows, best = [], []
     for ds in datasets:
-        runs, _ = load_runs(root / ds, ["baseline", *optimizers])
+        runs, _ = load_runs(root / ds, [*FIXED, *optimizers])
         if runs.empty:
             continue
         tab, _ = table(runs)
@@ -320,7 +328,10 @@ def summary(root, datasets, optimizers=OPTIMIZERS):
         ds_cell = r["dataset"] if name != "baseline" else (
             f"{r['dataset']} ({r['rmse_gps']:.2f} / {r.get('rmse_gps_interp', np.nan):.2f} m)")
         lines.append(f"| {ds_cell} | {name} | {int(r['runs'])} | " + " | ".join(cells) + " |")
-    note = ("Mean ± std over seeds, over the whole drive with the degraded sections included. Raw GPS 'hold' "
+    allan_txt = ("; allan = THETA0 with the IMU noise measured by the Allan variance at rest (allan.py, "
+                 "results/allan/allan.md); one run each, not searched" if "allan" in allt.index else "")
+    note = ("Mean ± std over seeds, over the whole drive with the degraded sections included. baseline = THETA0"
+            + allan_txt + ". Raw GPS 'hold' "
             "keeps the last fix received (causal, what GPS alone gives in real time); 'interpolated' draws a "
             "line between fixes, through the outage too, which uses future data. The optimizer score pushes the "
             "whole-drive mean NIS to dof, so read the two NIS columns, inside and outside the degraded sections, "
