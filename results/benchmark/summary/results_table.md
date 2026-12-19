@@ -1,4 +1,4 @@
-Mean ± std over seeds, over the whole drive with the degraded sections included. Raw GPS 'hold' keeps the last fix received (causal, what GPS alone gives in real time); 'interpolated' draws a line between fixes, through the outage too, which uses future data. The optimizer score pushes the whole-drive mean NIS to dof, so read the two NIS columns, inside and outside the degraded sections, for consistency.
+Mean ± std over seeds, over the whole drive with the degraded sections included. baseline = THETA0. Raw GPS 'hold' keeps the last fix received (causal, what GPS alone gives in real time); 'interpolated' draws a line between fixes, through the outage too, which uses future data. The optimizer score pushes the whole-drive mean NIS to dof, so read the two NIS columns, inside and outside the degraded sections, for consistency.
 
 | Dataset (raw GPS: hold / interpolated) | Method | Runs | Optimizer score | RMSE_h (m) | vs baseline (m) | vs raw GPS, hold (m) | Mean NIS (dof) | NIS, degraded sections | NIS, rest | Evals to 99 % after k = 100 | T_total (s) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -32,3 +32,21 @@ Mean ± std over seeds, over the whole drive with the degraded sections included
 | rig/carC | DE | 10 | 6.911 ± 0.034 | 6.873 ± 0.033 | -2.053 ± 0.033 | -7.165 ± 0.033 | 4.994 ± 0.082 (5) | – | 4.994 ± 0.082 | 538 ± 265 | 454.041 ± 13.113 |
 | rig/carC | GWO | 10 | 6.839 ± 0.028 | 6.834 ± 0.031 | -2.091 ± 0.031 | -7.204 ± 0.031 | 5.000 ± 0.012 (5) | – | 5.000 ± 0.012 | 766 ± 148 | 454.279 ± 13.308 |
 | rig/carC | BO | 10 | 6.831 ± 0.051 | 6.810 ± 0.050 | -2.116 ± 0.050 | -7.228 ± 0.050 | 5.000 ± 0.043 (5) | – | 5.000 ± 0.043 | 518 ± 229 | 1258.984 ± 13.121 |
+| ppc/nagoya_run1 (33.69 / 17.25 m) | baseline | 1 | 214.449 | 192.554 | 0.000 | 158.868 | 4.618 (6) | – | 4.618 | 1 | 18.081 |
+| ppc/nagoya_run1 | GA | 10 | 35.398 ± 1.822 | 34.292 ± 2.169 | -158.262 ± 2.169 | 0.606 ± 2.169 | 6.408 ± 0.441 (6) | – | 6.408 ± 0.441 | 787 ± 166 | 1717.104 ± 47.927 |
+| ppc/nagoya_run1 | PSO | 10 | 32.126 ± 2.340 | 31.749 ± 2.435 | -160.805 ± 2.435 | -1.938 ± 2.435 | 6.025 ± 0.200 (6) | – | 6.025 ± 0.200 | 880 ± 109 | 1678.935 ± 47.679 |
+| ppc/nagoya_run1 | DE | 10 | 40.460 ± 2.617 | 37.848 ± 2.025 | -154.706 ± 2.025 | 4.162 ± 2.025 | 5.458 ± 1.014 (6) | – | 5.458 ± 1.014 | 618 ± 282 | 1678.941 ± 47.845 |
+| ppc/nagoya_run1 | GWO | 10 | 35.686 ± 0.786 | 35.306 ± 0.593 | -157.247 ± 0.593 | 1.620 ± 0.593 | 5.926 ± 0.265 (6) | – | 5.926 ± 0.265 | 862 ± 134 | 1679.293 ± 47.863 |
+| ppc/nagoya_run1 | BO | 10 | 32.884 ± 2.192 | 32.522 ± 2.382 | -160.032 ± 2.382 | -1.164 ± 2.382 | 6.166 ± 0.308 (6) | – | 6.166 ± 0.308 | 854 ± 157 | 2399.412 ± 47.635 |
+| urbannav/odaiba (18.32 / 8.29 m) | baseline | 1 | 97.795 | 92.196 | 0.000 | 73.876 | 6.901 (6) | – | 6.901 | 1 | 6.959 |
+| urbannav/odaiba | GA | 10 | 20.693 ± 2.367 | 20.021 ± 2.207 | -72.175 ± 2.207 | 1.701 ± 2.207 | 5.952 ± 0.633 (6) | – | 5.952 ± 0.633 | 839 ± 144 | 706.699 ± 20.973 |
+| urbannav/odaiba | PSO | 10 | 19.104 ± 1.562 | 18.782 ± 1.591 | -73.413 ± 1.591 | 0.463 ± 1.591 | 6.194 ± 0.281 (6) | – | 6.194 ± 0.281 | 858 ± 69 | 690.740 ± 21.050 |
+| urbannav/odaiba | DE | 10 | 31.534 ± 6.305 | 27.574 ± 5.678 | -64.622 ± 5.678 | 9.255 ± 5.678 | 5.454 ± 2.514 (6) | – | 5.454 ± 2.514 | 536 ± 285 | 690.497 ± 21.068 |
+| urbannav/odaiba | GWO | 10 | 19.069 ± 1.250 | 18.948 ± 1.202 | -73.247 ± 1.202 | 0.629 ± 1.202 | 6.047 ± 0.189 (6) | – | 6.047 ± 0.189 | 755 ± 129 | 690.415 ± 20.971 |
+| urbannav/odaiba | BO | 10 | 19.343 ± 3.147 | 19.176 ± 3.093 | -73.020 ± 3.093 | 0.857 ± 3.093 | 6.081 ± 0.133 (6) | – | 6.081 ± 0.133 | 666 ± 212 | 1351.869 ± 21.215 |
+| cardiffnav/seq04 (197.20 / 14.50 m) | baseline | 1 | 534.671 | 322.793 | 0.000 | 125.589 | 27.198 (6) | – | 27.198 | 1 | 8.017 |
+| cardiffnav/seq04 | GA | 10 | 52.362 ± 26.263 | 40.892 ± 21.574 | -281.901 ± 21.574 | -156.312 ± 21.574 | 10.738 ± 13.143 (6) | – | 10.738 ± 13.143 | 593 ± 309 | 891.092 ± 24.197 |
+| cardiffnav/seq04 | PSO | 10 | 67.427 ± 30.084 | 59.400 ± 29.460 | -263.394 ± 29.460 | -137.804 ± 29.460 | 5.830 ± 2.700 (6) | – | 5.830 ± 2.700 | 816 ± 110 | 870.903 ± 24.209 |
+| cardiffnav/seq04 | DE | 10 | 59.617 ± 20.555 | 54.642 ± 20.364 | -268.151 ± 20.364 | -142.562 ± 20.364 | 6.378 ± 1.777 (6) | – | 6.378 ± 1.777 | 737 ± 302 | 871.012 ± 24.168 |
+| cardiffnav/seq04 | GWO | 10 | 26.147 ± 23.000 | 22.466 ± 22.309 | -300.327 ± 22.309 | -174.738 ± 22.309 | 10.834 ± 9.532 (6) | – | 10.834 ± 9.532 | 717 ± 133 | 870.767 ± 24.144 |
+| cardiffnav/seq04 | BO | 10 | 52.352 ± 35.239 | 40.080 ± 27.294 | -282.713 ± 27.294 | -157.123 ± 27.294 | 4.821 ± 2.714 (6) | – | 4.821 ± 2.714 | 689 ± 221 | 1636.711 ± 24.191 |
