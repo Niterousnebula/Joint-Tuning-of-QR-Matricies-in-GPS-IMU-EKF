@@ -1,0 +1,58 @@
+{
+  "id": "cardiffnav/seq04",
+  "label": "CardiffNav seq04 (car; IMU 500 Hz, RTKLIB SPP 1 Hz, truth NovAtel SPAN-CPT7)",
+  "source_folder": "raw_data/cardiffnav/seq04",
+  "time_base": "GPS seconds since 1980-01-06 (UNIX UTC + 18 s; before the rebase to the first IMU sample)",
+  "imu": "Microstrain 3DM-GX5-AHRS, 500 Hz, /imu/data of the bag",
+  "imu_frame": "as published on /imu/data",
+  "gnss": "u-blox F9P; fixes from RTKLIB single point (std_e/std_n/std_u are RTKLIB's sigmas)",
+  "gnss_spp": {
+    "method": "RTKLIB 2.4.3 b34 rnx2rtkp, single point (pseudorange + Doppler), options {'pos1-posmode': 'single', 'pos1-navsys': 61, 'pos1-elmask': 15, 'pos1-ionoopt': 'brdc', 'pos1-tropopt': 'saas', 'pos1-posopt5': 'on', 'out-outvel': 'on', 'out-solformat': 'llh', 'out-timesys': 'gpst', 'out-timeform': 'hms'}, one fix every 1 s",
+    "rinex_obs": "cardiff4.obs",
+    "rinex_nav": "cardiff.nav",
+    "fixes": 126
+  },
+  "gt_source": "NovAtel SPAN-CPT7 RTK/INS cardiff4_ecef.tum, 1 Hz ECEF; velocity from position differences",
+  "gps_origin_lat_lon_alt": [
+    51.467859428898436,
+    -3.1561452072759812,
+    62.80375653412193
+  ],
+  "gps_origin_method": "first ground-truth sample",
+  "t0_source_s": 1436794375.099654,
+  "imu_samples": 79990,
+  "imu_dropped_invalid": 0,
+  "imu_dropped_outside_kept_segment": 0,
+  "imu_duration_s": 159.999037027359,
+  "imu_rate_hz": 500.63308665552637,
+  "imu_max_gap_s": 0.002094745635986328,
+  "units": {
+    "time": "s",
+    "accel": "m/s^2",
+    "gyro": "rad/s",
+    "position": "m (ENU)",
+    "velocity": "m/s (ENU)"
+  },
+  "frames": "IMU in the sensor/body frame as logged; GPS and GT in ENU",
+  "gps_samples": 126,
+  "gps_dropped": 0,
+  "gps_start_s": -0.09965395927429199,
+  "gps_end_s": 158.9003460407257,
+  "gt_samples": 142,
+  "gt_dropped": 18,
+  "gt_start_s": 0.900346040725708,
+  "gt_end_s": 141.9003460407257,
+  "start_specific_force_ms2": 9.821427106077293,
+  "ekf_ready": {
+    "ready": true,
+    "reasons": [],
+    "gps_channels": [
+      "e",
+      "n",
+      "u",
+      "ve",
+      "vn",
+      "vu"
+    ]
+  }
+}
