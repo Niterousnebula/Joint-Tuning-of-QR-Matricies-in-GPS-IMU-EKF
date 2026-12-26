@@ -1,0 +1,58 @@
+{
+  "id": "urbannav/odaiba",
+  "label": "UrbanNav Tokyo odaiba (car; IMU 50 Hz, RTKLIB SPP 1 Hz, truth Applanix POS LV620)",
+  "source_folder": "raw_data/urbannav/odaiba",
+  "time_base": "GPS seconds since 1980-01-06 (before the rebase to the first IMU sample)",
+  "imu": "Tamagawa-seiki TAG264, 50 Hz",
+  "imu_frame": "as logged: x forward, y right, z down (static az = -g)",
+  "gnss": "u-blox F9P; fixes from RTKLIB single point (std_e/std_n/std_u are RTKLIB's sigmas)",
+  "gnss_spp": {
+    "method": "RTKLIB 2.4.3 b34 rnx2rtkp, single point (pseudorange + Doppler), options {'pos1-posmode': 'single', 'pos1-navsys': 61, 'pos1-elmask': 15, 'pos1-ionoopt': 'brdc', 'pos1-tropopt': 'saas', 'pos1-posopt5': 'on', 'out-outvel': 'on', 'out-solformat': 'llh', 'out-timesys': 'gpst', 'out-timeform': 'hms'}, one fix every 1 s",
+    "rinex_obs": "rover_ublox.obs",
+    "rinex_nav": "base.nav",
+    "fixes": 902
+  },
+  "gt_source": "Applanix POS LV620 reference.csv (RTK GNSS/INS), 10 Hz, position and ENU velocity",
+  "gps_origin_lat_lon_alt": [
+    35.62931853,
+    139.78712595,
+    44.6995
+  ],
+  "gps_origin_method": "first ground-truth sample",
+  "t0_source_s": 1229226975.009338,
+  "imu_samples": 62040,
+  "imu_dropped_invalid": 0,
+  "imu_dropped_outside_kept_segment": 0,
+  "imu_duration_s": 1240.987543106079,
+  "imu_rate_hz": 49.99230026579578,
+  "imu_max_gap_s": 0.0200040340423584,
+  "units": {
+    "time": "s",
+    "accel": "m/s^2",
+    "gyro": "rad/s",
+    "position": "m (ENU)",
+    "velocity": "m/s (ENU)"
+  },
+  "frames": "IMU in the sensor/body frame as logged; GPS and GT in ENU",
+  "gps_samples": 902,
+  "gps_dropped": 0,
+  "gps_start_s": -0.009337902069091797,
+  "gps_end_s": 1240.990662097931,
+  "gt_samples": 12409,
+  "gt_dropped": 1,
+  "gt_start_s": 0.09066200256347656,
+  "gt_end_s": 1240.8906621932983,
+  "start_specific_force_ms2": 9.788164179701933,
+  "ekf_ready": {
+    "ready": true,
+    "reasons": [],
+    "gps_channels": [
+      "e",
+      "n",
+      "u",
+      "ve",
+      "vn",
+      "vu"
+    ]
+  }
+}
