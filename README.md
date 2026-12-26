@@ -26,7 +26,7 @@ The experiment evaluates the ability of the optimization algorithms to identify 
 | `main` | Everything needed to run the benchmark: the data (`data/`, `raw_data/`, `processed_data/`), the data pipeline, the EKF and fitness (`ekf/`), the five optimizers and their configs, `main.py`, the plotting scripts, this README and the results |
 | `ga`, `pso`, `de`, `gwo`, `hisa` | One optimizer each: its code and its config file only |
 | `bo` | Where Bayesian Optimization (`BO.py`) and benchmark version 2 were developed; merged into `main` |
-| `data` | The datasets (`data/`, `raw_data/`, `processed_data/` for ETH, iNav-WHU and our rig's car drives) and the data pipeline only |
+| `data` | The datasets (`data/`, `raw_data/`, `processed_data/` for ETH, iNav-WHU, our rig's car drives, PPC-Dataset Nagoya run 1 and UrbanNav Odaiba) and the data pipeline only. CardiffNav is not included: its repository gives no licence, so download it from there |
 | `results` | The graphs and per-run files from `main.py` only |
 
 Shared code (filter, fitness, pipeline) changes on `main`. An optimizer is edited on `main` and copied to its branch, so the two stay identical.

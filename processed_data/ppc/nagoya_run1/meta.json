@@ -1,0 +1,58 @@
+{
+  "id": "ppc/nagoya_run1",
+  "label": "PPC-Dataset nagoya_run1 (car; IMU 100 Hz, RTKLIB SPP 1 Hz, truth Applanix POS LV)",
+  "source_folder": "raw_data/ppc/nagoya_run1",
+  "time_base": "GPS seconds since 1980-01-06 (before the rebase to the first IMU sample)",
+  "imu": "Analog Devices ADIS16505-2, 100 Hz",
+  "imu_frame": "as logged; behaves as x forward, y left, z up (the README's 'z down' does not match the data: static az = +g, gyro z opposite to the heading rate)",
+  "gnss": "Septentrio mosaic-X5; fixes from RTKLIB single point (std_e/std_n/std_u are RTKLIB's sigmas)",
+  "gnss_spp": {
+    "method": "RTKLIB 2.4.3 b34 rnx2rtkp, single point (pseudorange + Doppler), options {'pos1-posmode': 'single', 'pos1-navsys': 61, 'pos1-elmask': 15, 'pos1-ionoopt': 'brdc', 'pos1-tropopt': 'saas', 'pos1-posopt5': 'on', 'out-outvel': 'on', 'out-solformat': 'llh', 'out-timesys': 'gpst', 'out-timeform': 'hms'}, one fix every 1 s",
+    "rinex_obs": "rover.obs",
+    "rinex_nav": "base.nav",
+    "fixes": 1073
+  },
+  "gt_source": "Applanix POS LV reference.csv (RTK GNSS/INS), 5 Hz, position and ENU velocity",
+  "gps_origin_lat_lon_alt": [
+    35.16522686,
+    136.88152293,
+    41.208
+  ],
+  "gps_origin_method": "first ground-truth sample",
+  "t0_source_s": 1406710380.0,
+  "imu_samples": 153001,
+  "imu_dropped_invalid": 0,
+  "imu_dropped_outside_kept_segment": 0,
+  "imu_duration_s": 1530.0,
+  "imu_rate_hz": 100.00009536752259,
+  "imu_max_gap_s": 0.010000228881835938,
+  "units": {
+    "time": "s",
+    "accel": "m/s^2",
+    "gyro": "rad/s",
+    "position": "m (ENU)",
+    "velocity": "m/s (ENU)"
+  },
+  "frames": "IMU in the sensor/body frame as logged; GPS and GT in ENU",
+  "gps_samples": 1073,
+  "gps_dropped": 0,
+  "gps_start_s": 0.0,
+  "gps_end_s": 1530.0,
+  "gt_samples": 7651,
+  "gt_dropped": 0,
+  "gt_start_s": 0.0,
+  "gt_end_s": 1530.0,
+  "start_specific_force_ms2": 9.80646467237288,
+  "ekf_ready": {
+    "ready": true,
+    "reasons": [],
+    "gps_channels": [
+      "e",
+      "n",
+      "u",
+      "ve",
+      "vn",
+      "vu"
+    ]
+  }
+}
