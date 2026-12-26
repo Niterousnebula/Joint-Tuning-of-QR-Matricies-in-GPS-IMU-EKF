@@ -4,7 +4,7 @@ __pycache__/
 ekf_env/
 .ipynb_checkpoints/
 
-# Datasets: only the ones the benchmark uses (ETH, iNav-WHU, our rig's car drives, PPC-Dataset, UrbanNav) are kept,
+# Datasets: only the ones the benchmark uses (ETH, iNav-WHU, our rig's car drives, PPC-Dataset, UrbanNav, CardiffNav) are kept,
 # and they are committed on the `data` branch, not on main. Everything else stays local.
 raw_data/*
 !raw_data/ETH/
@@ -12,9 +12,12 @@ raw_data/*
 !raw_data/rig/
 !raw_data/ppc/
 !raw_data/urbannav/
+!raw_data/cardiffnav/
 # the published archives, and PPC's base-station observations (single-point GPS does not use them)
 raw_data/*/download/
 raw_data/ppc/*/base.obs
+# CardiffNav's 25.7 GB ROS bag; its IMU is cached in imu.csv
+raw_data/cardiffnav/*/*.bag
 # the unused TUM copy of the iNav-WHU ground truth
 raw_data/iNavWHU/*/*_trajectory.csv
 processed_data/*
@@ -23,9 +26,11 @@ processed_data/*
 !processed_data/rig/
 !processed_data/ppc/
 !processed_data/urbannav/
+!processed_data/cardiffnav/
 # the city drives run on their GPS as it is
 processed_data/ppc/*_outages_*/
 processed_data/urbannav/*_outages_*/
+processed_data/cardiffnav/*_outages_*/
 
 # main.py
 results/**/.main.lock
