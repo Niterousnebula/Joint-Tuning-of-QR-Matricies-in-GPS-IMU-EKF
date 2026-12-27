@@ -146,7 +146,7 @@ def say(text=""):
 
 
 def config(name):
-    return importlib.import_module(f"{name}_config")
+    return importlib.import_module(f"optimizers.{name}_config")
 
 
 def population_of(cfg):
@@ -254,7 +254,7 @@ def drop_log_rows(path, seeds):
 def validate(data, out, population, n_candidates, n_workers):
     """GA seed 1, first n_candidates of generation 1: optimizer -> tracker -> GPU vs filterpy."""
     from ekf.gpu import TOL_RMSE, compare_with_cpu
-    import GA
+    from optimizers import GA
 
     summary_path = out / "validation_summary.json"
     if summary_path.exists():
@@ -334,7 +334,7 @@ def run_optimizer(name, data, out, smoke, seed_batch=SEED_BATCH):
             drop_log_rows(out / LIVE_LOGS[name], to_run)
         for s in to_run:                                # an incumbents file belongs to the run it was made from
             (out / f"incumbents_seed{s}.csv").unlink(missing_ok=True)
-        module = importlib.import_module(name)
+        module = importlib.import_module(f"optimizers.{name}")
         kwargs = dict(max_evals=max_evals, out_dir=out, population_size=population, n_workers=1, backend="gpu",
                       data=data)
         if seed_batch and len(to_run) > 1:

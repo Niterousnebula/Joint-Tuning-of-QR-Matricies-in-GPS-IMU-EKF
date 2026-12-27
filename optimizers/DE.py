@@ -4,8 +4,8 @@ Uses canonical DE/rand/1/bin mutation, binomial crossover and greedy selection.
 Only DE.py and DE_config.py are optimizer-specific; the shared EKF, bounds and
 horizontal-RMSE objective are imported from `ekf`.
 Run from the repository root, e.g.:
-    python DE.py --max-evals 40 --seeds 0 --out results/DE_smoke
-    python DE.py --dataset inavwhu/street00
+    python -m optimizers.DE --max-evals 40 --seeds 0 --out results/DE_smoke
+    python -m optimizers.DE --dataset inavwhu/street00
 """
 import argparse
 from pathlib import Path
@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 import ekf
-import DE_config as cfg
+from optimizers import DE_config as cfg
 
 
 def _append_evaluation_log(log_path, tracker, start_index, seed, iteration, candidate_offset=0):

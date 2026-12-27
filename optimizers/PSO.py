@@ -1,9 +1,9 @@
 """Particle Swarm Optimization (PSO) for joint Q/R tuning of the GPS-IMU EKF.
 
-    python PSO.py                         # asks which processed dataset, then every seed in PSO_config.SEEDS
-    python PSO.py --dataset inavwhu/street00
-    python PSO.py --seeds 0 --max-evals 40 --swarm 8   # quick check
-    python PSO.py --backend cpu           # filterpy reference instead of the GPU batch
+    python -m optimizers.PSO                         # asks which processed dataset, then every seed in PSO_config.SEEDS
+    python -m optimizers.PSO --dataset inavwhu/street00
+    python -m optimizers.PSO --seeds 0 --max-evals 40 --swarm 8   # quick check
+    python -m optimizers.PSO --backend cpu           # filterpy reference instead of the GPU batch
 
 Global-best PSO over the dataset's active log10 parameters inside the tracker's bounds.
 Every candidate is scored by the canonical fitness through ekf.make_cost_fn, which
@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 import ekf
-import PSO_config as cfg
+from optimizers import PSO_config as cfg
 
 
 class RunLog:

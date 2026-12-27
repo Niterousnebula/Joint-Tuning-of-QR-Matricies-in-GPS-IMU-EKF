@@ -37,3 +37,18 @@ results/**/.main.lock
 results_smoke/
 .tile_cache/
 !processed_data/eth_outages_s0/
+
+# Paper: LaTeX build files and the downloaded template distributions (the class files used are in each folder)
+paper/templates/
+paper/**/*.aux
+paper/**/*.bbl
+paper/**/*.blg
+paper/**/*.log
+paper/**/*.out
+paper/**/*.spl
+paper/**/*.synctex.gz
+paper/*/main.pdf
+
+# Report: local drafts and the university's guidelines (not for publication)
+report/drafts/
+report/guidelines/

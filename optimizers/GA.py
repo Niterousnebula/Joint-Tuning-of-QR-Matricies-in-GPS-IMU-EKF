@@ -1,10 +1,10 @@
 """Genetic Algorithm for whole-flight joint Q/R tuning.
 
 Run from the repository root:
-    python GA.py
-    python GA.py --max-evals 20 --seeds 0 --out results/GA_smoke
-    python GA.py --backend cpu        # filterpy reference instead of the GPU batch
-    python GA.py --dataset inavwhu/street00
+    python -m optimizers.GA
+    python -m optimizers.GA --max-evals 20 --seeds 0 --out results/GA_smoke
+    python -m optimizers.GA --backend cpu        # filterpy reference instead of the GPU batch
+    python -m optimizers.GA --dataset inavwhu/street00
 
 Only this file and GA_config.py are GA-specific. The shared EKF and objective are
 imported from the existing `ekf` package and are not modified.
@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 import ekf
-import GA_config as cfg
+from optimizers import GA_config as cfg
 
 
 def _tournament_select(population, costs, rng, tournament_size):

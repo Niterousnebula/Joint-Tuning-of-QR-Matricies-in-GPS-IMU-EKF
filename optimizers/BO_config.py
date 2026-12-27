@@ -1,6 +1,6 @@
 """Configuration for Bayesian Optimization (BO). Shared EKF files are untouched.
 
-Theory and equations: BAYESIAN_OPTIMIZATION.md.
+Theory and equations: docs/BAYESIAN_OPTIMIZATION.md.
 """
 
 # Same budget as GA, PSO, DE and GWO: an initial design of 100 plus 9 batches of 100 = 1,000 evaluations

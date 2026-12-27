@@ -3,8 +3,8 @@
 Only GWO.py and GWO_config.py are optimizer-specific. The shared EKF,
 data loader, parameter bounds and RMSE objective are imported from `ekf`.
 Run from the repository root, e.g.:
-    python GWO.py --max-evals 40 --seeds 0 --out results/GWO_smoke
-    python GWO.py --dataset inavwhu/street00
+    python -m optimizers.GWO --max-evals 40 --seeds 0 --out results/GWO_smoke
+    python -m optimizers.GWO --dataset inavwhu/street00
 """
 import argparse
 from pathlib import Path
@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 
 import ekf
-import GWO_config as cfg
+from optimizers import GWO_config as cfg
 
 
 def _append_evaluation_log(log_path, tracker, start_index, seed, iteration, candidate_offset=0):

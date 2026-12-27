@@ -9,13 +9,13 @@ We tune the process noise **Q** and the measurement noise **R** together, offlin
 - Particle Swarm Optimization (PSO)
 - Differential Evolution (DE)
 - Grey Wolf Optimizer (GWO)
-- Bayesian Optimization (BO), with the math in [`BAYESIAN_OPTIMIZATION.md`](BAYESIAN_OPTIMIZATION.md)
+- Bayesian Optimization (BO), with the math in [`BAYESIAN_OPTIMIZATION.md`](docs/BAYESIAN_OPTIMIZATION.md)
 
 **Methodology.** Q/R optimization is performed offline using the complete recorded flight. The optimizer score combines whole-flight horizontal position RMSE with the filter's consistency (NIS).
 
 The experiment evaluates the ability of the optimization algorithms to identify Q/R parameters for each of three recorded runs, separately: the ETH Zurich flight and the iNav-WHU `playground00` and `street00` drives, each with its raw GPS degraded in three sections, about 5 m of added error, about 15 m and a complete outage (see [Scenario `outages`](#scenario-outages-raw-gps-with-degraded-sections)), under a fixed budget of 1,000 evaluations per seed (population 100 × 10 generations) and 10 seeds per optimizer. Each dataset's filter starts from its own `THETA0`. Every tuned θ is then scored, without re-tuning, on three new draws of the section noise and on the other iNav-WHU drive ([Out-of-sample check](#out-of-sample-check)), and the optimizers are ranked on that as well as on the data they were tuned on.
 
-> **Status, 3 December 2026.** The code now carries the fixes for every issue in [`ISSUES.md`](ISSUES.md) (benchmark version 2, `ekf.BENCHMARK_VERSION`). The [Results](#results) below are still those of version 1, the November 2026 runs with 5 seeds, until the version-2 benchmark is run (`python reset.py`, then `python main.py`, about 32 h on the RTX 3050 Laptop GPU). Claims of version 1 that the review showed to be wrong are marked where they appear.
+> **Status, 3 December 2026.** The code now carries the fixes for every issue in [`ISSUES.md`](docs/ISSUES.md) (benchmark version 2, `ekf.BENCHMARK_VERSION`). The [Results](#results) below are still those of version 1, the November 2026 runs with 5 seeds, until the version-2 benchmark is run (`python reset.py`, then `python main.py`, about 32 h on the RTX 3050 Laptop GPU). Claims of version 1 that the review showed to be wrong are marked where they appear.
 
 **Other datasets.** The EKF reads one processed dataset at a time, chosen with `--dataset` (ETH Zurich by default). A data pipeline turns the raw files of several other sources into the same format, and marks which ones can drive a GPS-aided EKF tuned against ground truth. Of the 93 datasets processed so far, ETH and the two iNav-WHU sequences can; see [Other datasets and the data pipeline](#other-datasets-and-the-data-pipeline) and [Results on other datasets](#results-on-other-datasets).
 
@@ -231,7 +231,7 @@ Raw GPS against the ground truth (horizontal error at each fix):
 
 ## Optimizers
 
-All five use the same budget, the same decision vector and bounds, the same fitness and the GPU backend. Settings are in each `<NAME>_config.py`.
+All five use the same budget, the same decision vector and bounds, the same fitness and the GPU backend. Settings are in each `optimizers/<NAME>_config.py`.
 
 | | GA | PSO | DE | GWO | BO |
 |---|---|---|---|---|---|
@@ -261,7 +261,7 @@ HISA, on the `hisa` branch, searches a different decision vector (initial biases
 | `ekf/tuning.py` | Decision vector, bounds, `theta_to_QR`, the canonical `fitness`, `FitnessTracker`, `robustness` and the result helpers |
 | `ekf/gpu.py` | The same EKF batched over candidates on the GPU (PyTorch, float64), used by `FitnessTracker(backend="gpu")`, and `compare_with_cpu` |
 | `ekf/response.py` | Mean NIS of every incumbent of a run (on the GPU), and the accuracy-NIS-compute path of a seed |
-| `GA.py`, `PSO.py`, `DE.py`, `GWO.py`, `BO.py` | The optimizers; settings in `<NAME>_config.py` |
+| `optimizers/` | The optimizers `GA.py`, `PSO.py`, `DE.py`, `GWO.py`, `BO.py`; settings in `<NAME>_config.py` |
 | `main.py` | Prepares the datasets, runs every optimizer on each and builds all outputs |
 | `reset.py` | Removes one scenario's generated data (`results/<scenario>/` and its degraded datasets) so its next run starts from scratch; `--all` removes everything generated |
 | `make_noisy_gps.py` | Writes a derived dataset with white (and optionally Gauss-Markov) noise on its GPS, or (`--sections`) raw GPS with the three degraded sections |
@@ -270,9 +270,15 @@ HISA, on the `hisa` branch, searches a different decision vector (initial biases
 | `plot_rig_truth.py` | Scenario `rig`: each drive's GPS fixes and OSM-traced truth on the map, with the GPS error along and across the road (`processed_data/rig/<car>/truth.png`) |
 | `plot_sections.py` | Scenario `outages`: each filter's error and consistency in and after each degraded GPS section (`sections.md`, `sections.png`) |
 | `held_out.py` | The [out-of-sample check](#out-of-sample-check): every tuned θ scored on new noise draws and on the other iNav-WHU drive (`held_out.csv`, `summary/held_out.md`) |
+| `allan.py` | Allan variance of each drive's IMU at rest (`results/allan/allan.md`); `--score` runs the EKF with those values on every benchmark drive (`results/allan/allan_ekf.md`) |
+| `analysis/split_rmse.py` | RMSE_h of every benchmark run split by GPS availability: whole drive, GPS available, clean, outage (`summary/split_rmse*.md`; how-to in [`docs/SPLIT_RMSE.md`](docs/SPLIT_RMSE.md)) |
+| `analysis/gps_quality.py` | The city drives: mean NIS split by RTKLIB's reported σ, and RMSE_h just after a GPS gap and away from gaps (`summary/gps_quality.md`) |
 | `analysis/eth_accelerometer.py` | The check behind `ISSUES.md` #10: whether ETH's low specific force explains its outage drift |
 | `run_baseline.py` | Evaluates `THETA0` through the same fitness and writes `results/baseline/` (`results/<dataset>/baseline/` for other datasets) |
 | `plot_trajectories.py` | Map of ground truth, GNSS and EKF trajectories in local ENU, with the error over time |
+| `paper/` | The paper: `elsevier/` (Elsevier CAS double column) and `acm/` (ACM `acmsmall`), the same text; `ieee/` is an earlier, shorter IEEE conference draft. See [`paper/README.md`](paper/README.md) |
+| `report/` | The B.Tech project report (`build_report.py` writes `BTP_Report.docx`) and its figures |
+| `docs/` | Design notes and reviews (`ASSUMPTIONS.md`, `BAYESIAN_OPTIMIZATION.md`, `ISSUES.md`, `REVIEW.md`, `SPLIT_RMSE.md`) and reference papers (`docs/references/`) |
 
 ## Quick start
 
@@ -284,13 +290,13 @@ python main.py                                  # the default scenario (benchmar
 
 # single pieces
 python run_baseline.py                          # ETH Zurich flight
-python GA.py --dataset inavwhu/playground00     # one optimizer on one dataset
+python -m optimizers.GA --dataset inavwhu/playground00     # one optimizer on one dataset
 
 # any other dataset: process it, then run on it
 python -m data_pipeline --list                  # datasets and their EKF status
 python -m data_pipeline --select inavwhu/street00
 python run_baseline.py --dataset inavwhu/street00     # asks on a terminal if --dataset is omitted
-python PSO.py --dataset inavwhu/street00
+python -m optimizers.PSO --dataset inavwhu/street00
 python plot_trajectories.py --dataset inavwhu/street00
 ```
 
@@ -345,19 +351,19 @@ What they show:
 3. **BO gets there first.** Its best-so-far score is the lowest at k = 200 on all five datasets and at k = 300 on four (`convergence_table.md`). It costs more time: its Gaussian-process fits run on the CPU, 60–64 min per 10 seeds on iNav-WHU against 51–55 min for the others, and 21–24 min against 8–11 min on the cars.
 4. **On the cars the truth sets the floor.** The tuned filter ends at the error of the interpolated GPS (6.65 against 6.54 m on carA). The truth is the road's centre line, so a car in its lane is several metres off it across the road, and no filter can remove that. In 19 of the 150 best car runs (carA and carB) `log_r_xy` sits on its lower bound: the filter is told to follow the GPS. The cars' result is the IMU bridging the 2 s between fixes, not a better position than the GPS.
 5. **Out of sample** (`held_out.md`): on new noise draws of iNav-WHU the tuned θ lose 30–60 % (DE on `street00`: 2.3 → 7.3 m), and the ranking there is not significant, except against DE and, on `street00`, PSO (p = 0.011 against GWO). A θ tuned on one car scores 6.2–6.9 m on the other two cars, better than those cars' own `THETA0` (6.4–8.9 m). GA ranks first on all three cars by score, but the RMSE_h differences are under 0.3 m.
-6. **NIS**: the whole-drive mean NIS is at dof (3 on iNav-WHU, 5 on the cars) for every optimizer, because the score aims for it. On iNav-WHU it is still about 34 inside the degraded sections and 0.05–0.1 outside, so a constant R cannot be consistent in both (`ISSUES.md` #2, #11).
+6. **NIS**: the whole-drive mean NIS is at dof (3 on iNav-WHU, 5 on the cars) for every optimizer, because the score aims for it. On iNav-WHU it is still about 34 inside the degraded sections and 0.05–0.1 outside, so a constant R cannot be consistent in both (`docs/ISSUES.md` #2, #11).
 7. **Time**: seeds side by side took 51–55 min per optimizer for 10 seeds on iNav-WHU, against 63.6 min for 5 seeds one at a time in version 1 on the same GPU, about 2.4 times faster per seed. GWO on `street00` took 88.7 min, with the machine busy for part of it.
 
 ## Results
 
-> **These are the results of benchmark version 1**, from the code before the fixes in [`ISSUES.md`](ISSUES.md): 5 seeds, bounds ± 3 / ± 2, 7 parameters on every dataset, an interpolated (non-causal) raw-GPS reference, PSO without `THETA0`, GWO without elitism, and GA, PSO, DE and GWO sharing their initial populations. They will be replaced by the version-2 run. Until then, read them with [`REVIEW.md`](REVIEW.md): the ETH numbers describe one noise draw, "vs raw GPS" uses the interpolated reference, and items 3 and 5 of [What the results show](#what-the-results-show) are not supported.
+> **These are the results of benchmark version 1**, from the code before the fixes in [`ISSUES.md`](docs/ISSUES.md): 5 seeds, bounds ± 3 / ± 2, 7 parameters on every dataset, an interpolated (non-causal) raw-GPS reference, PSO without `THETA0`, GWO without elitism, and GA, PSO, DE and GWO sharing their initial populations. They will be replaced by the version-2 run. Until then, read them with [`REVIEW.md`](docs/REVIEW.md): the ETH numbers describe one noise draw, "vs raw GPS" uses the interpolated reference, and items 3 and 5 of [What the results show](#what-the-results-show) are not supported.
 
 `python main.py` (scenario `outages`) on an RTX 4060 Laptop GPU, 22 November 2026: GA, PSO, DE and GWO, population 100 × 10 generations = 1,000 evaluations × seeds 1–5, on `eth_outages_s0`, `playground00_outages_s0` and `street00_outages_s0`, each from its own `THETA0`. Setup:
 - the raw GPS of each receiver, with three sections of 76.2 m (250 ft) of travel: about 5 m added error, about 15 m, and an outage ([scenario](#scenario-outages-raw-gps-with-degraded-sections));
 - the optimizer score, which weighs RMSE_h by NIS consistency ([below](#the-optimizer-score));
 - the GPS plausibility rule on ([GPS plausibility rule](#gps-plausibility-rule)).
 
-Total 9.75 h: ETH 0.65 h, `playground00` 4.40 h, `street00` 4.64 h. BO was added on 29–30 November 2026 with `python main.py --optimizers BO` on an RTX 3050 Laptop GPU (3.85 h), under the same `check_configs` rules; see [`BAYESIAN_OPTIMIZATION.md`](BAYESIAN_OPTIMIZATION.md) §14. The GPU-vs-filterpy check of the optimizer score passed on all three datasets (largest scaled difference 7.1 × 10⁻⁹, no chaotic candidates), and every seed used exactly 1,000 evaluations. All numbers are re-scored by the filterpy reference. Full tables:
+Total 9.75 h: ETH 0.65 h, `playground00` 4.40 h, `street00` 4.64 h. BO was added on 29–30 November 2026 with `python main.py --optimizers BO` on an RTX 3050 Laptop GPU (3.85 h), under the same `check_configs` rules; see [`BAYESIAN_OPTIMIZATION.md`](docs/BAYESIAN_OPTIMIZATION.md) §14. The GPU-vs-filterpy check of the optimizer score passed on all three datasets (largest scaled difference 7.1 × 10⁻⁹, no chaotic candidates), and every seed used exactly 1,000 evaluations. All numbers are re-scored by the filterpy reference. Full tables:
 - [`results/outages/summary/results_table.md`](results/outages/summary/results_table.md)
 - [`best_values.md`](results/outages/summary/best_values.md)
 - [`sections.md`](results/outages/summary/sections.md)
@@ -423,7 +429,7 @@ Mean ± std over 5 seeds, over the whole drive with the sections included. Raw G
 | | **GWO** | **2.041 ± 0.112** | **2.037 ± 0.110** | 3.00 | 673 ± 198 | 12.9 min |
 | | BO | 2.073 ± 0.040 | 2.066 ± 0.040 | 3.00 | 573 ± 155 | 14.0 min † |
 
-† BO ran on a slower GPU (RTX 3050 against RTX 4060) and the machine was not idle for the whole run, so its measured times (4.9, 17.5 and 20.5 min per seed) cannot be compared with the others'. The GPU pass for a batch of 100 costs the same whichever optimizer picks the candidates, so the time shown is the others' time plus BO's own surrogate time (59–85 s per seed). See [`BAYESIAN_OPTIMIZATION.md`](BAYESIAN_OPTIMIZATION.md) §14.
+† BO ran on a slower GPU (RTX 3050 against RTX 4060) and the machine was not idle for the whole run, so its measured times (4.9, 17.5 and 20.5 min per seed) cannot be compared with the others'. The GPU pass for a batch of 100 costs the same whichever optimizer picks the candidates, so the time shown is the others' time plus BO's own surrogate time (59–85 s per seed). See [`BAYESIAN_OPTIMIZATION.md`](docs/BAYESIAN_OPTIMIZATION.md) §14.
 
 ### In the sections
 
@@ -450,7 +456,7 @@ The best seed of each optimizer against the baseline (`plot_sections.py`, all nu
 5. **~~GWO and PSO lead the four evolutionary methods.~~ Only partly supported** (`ISSUES.md` #5, #6). GWO has the lowest mean score of the four on all three datasets, but with 5 seeds only DE's last place on `playground00` and PSO and GWO beating GA and DE on `street00` are significant, and the `street00` order changes on new noise draws. "PSO converges fastest" came from the metric: PSO's first candidate was random while the others started at `THETA0`; measured from the end of the first population, PSO is in the same range as the others.
 6. **The plausibility rule.** It discarded 4–5 fixes in each iNav-WHU run and 20–60 of ETH's 13,118.
 7. **Compute.** A seed takes 1.8 min on ETH and 12.2–12.9 min on iNav-WHU; the run took 9.75 h (`--plan` estimated 6.0 h). BO adds 59–85 s of surrogate work per seed, which is about +70 % on ETH and +9–10 % on iNav-WHU.
-8. **BO has the best mean on ETH and `playground00` and gets there sooner.** Its mean score is lowest on ETH (27.01, with less than half the others' spread) and on `playground00` (1.814); on `street00` it is third (2.073, behind GWO and PSO). At 1,000 evaluations it is significantly better than DE on every dataset and GA on `street00` (Mann-Whitney p ≤ 0.032), and not distinguishable from the rest. It gets to good scores sooner: at 300 evaluations its mean on `playground00` (1.858) is already about what the others reach at 1,000, significantly ahead of all four (p ≤ 0.016). Its fitted model also shows that `log_r_vel` does not affect the iNav-WHU score (length scale at its upper bound), as expected without GPS velocity. Held-out noise seeds and the review's caveats apply to BO as to the others ([`REVIEW.md`](REVIEW.md)).
+8. **BO has the best mean on ETH and `playground00` and gets there sooner.** Its mean score is lowest on ETH (27.01, with less than half the others' spread) and on `playground00` (1.814); on `street00` it is third (2.073, behind GWO and PSO). At 1,000 evaluations it is significantly better than DE on every dataset and GA on `street00` (Mann-Whitney p ≤ 0.032), and not distinguishable from the rest. It gets to good scores sooner: at 300 evaluations its mean on `playground00` (1.858) is already about what the others reach at 1,000, significantly ahead of all four (p ≤ 0.016). Its fitted model also shows that `log_r_vel` does not affect the iNav-WHU score (length scale at its upper bound), as expected without GPS velocity. Held-out noise seeds and the review's caveats apply to BO as to the others ([`REVIEW.md`](docs/REVIEW.md)).
 
 ### Graphs
 

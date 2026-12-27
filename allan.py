@@ -3,6 +3,7 @@
     python allan.py                     # main.ALLAN_DATASETS into results/allan/
     python allan.py --datasets rig/carA
     python allan.py --check             # self-check on synthetic white noise
+    python allan.py --score             # the Allan-variance EKF on the benchmark drives (after the line above)
 
 The EKF's process noise Q starts from white-noise densities q_acc and q_gyro (THETA0: the variance of the
 first 10 s at rest x the sample interval, ekf.data.dataset_theta0), and the optimizers then tune them.
@@ -246,6 +247,56 @@ def main(datasets, roots=(), out=OUT):
     return table
 
 
+SCORE_DATASETS = ["inavwhu/playground00_outages_s0", "inavwhu/street00_outages_s0", "rig/carA", "rig/carB",
+                  "rig/carC", "ppc/nagoya_run1", "urbannav/odaiba", "cardiffnav/seq04"]
+OPTIMIZERS = ["GA", "PSO", "DE", "GWO", "BO"]
+
+
+def score(datasets=SCORE_DATASETS, out=OUT, root=Path("results") / "benchmark"):
+    """The Allan-variance EKF on each benchmark drive, next to the baseline and the tuned runs.
+
+    THETA0 of the drive with the Allan-variance q in place (allan_q of out/allan.csv: the drive's own static
+    stretches, its IMU's published values, or the mean of the other drives of the same IMU), scored by the same
+    CPU filter and objective as the benchmark. Writes out/allan_ekf.csv and allan_ekf.md.
+    """
+    out = Path(out)
+    q = q_of(out)
+    if not q:
+        raise SystemExit(f"no {out / 'allan.csv'}: run `python allan.py` first")
+    rows = []
+    for ds in datasets:
+        data = ekf.load_data(ds)
+        th = theta(ds, data, q)
+        if th is None:
+            print(f"  allan score {ds}: no Allan-variance values, skipped")
+            continue
+        r = ekf.evaluate(data, th)
+        base = pd.read_csv(root / ds / "baseline" / "runs.csv").iloc[0]
+        tuned = [pd.read_csv(root / ds / o / "runs.csv") for o in OPTIMIZERS if (root / ds / o / "runs.csv").is_file()]
+        means = [t["rmse_h"].mean() for t in tuned]
+        rows.append({"dataset": ds, "fitness": float(r["fitness"]), "rmse_h": float(r["rmse_h"]),
+                     "mean_nis": float(r["mean_nis"]), "nis_dof": ekf.filter.nis_dof(data),
+                     **{f"allan_{k}": float(th[ekf.THETA_NAMES.index(k)]) for k in q[ds.split("_outages_s")[0]]},
+                     "baseline_fitness": base["fitness"], "baseline_rmse_h": base["rmse_h"],
+                     "tuned_rmse_h_min": min(means) if means else np.nan,
+                     "tuned_rmse_h_max": max(means) if means else np.nan})
+        print(f"  allan score {ds}: J {r['fitness']:.2f}, RMSE_h {r['rmse_h']:.2f} m, NIS {r['mean_nis']:.2f} "
+              f"(baseline J {base['fitness']:.2f}, RMSE_h {base['rmse_h']:.2f} m)", flush=True)
+    df = pd.DataFrame(rows)
+    df.to_csv(out / "allan_ekf.csv", index=False)
+    lines = ["The Allan-variance EKF (THETA0 with the IMU white noise measured at rest, allan.py --score) against the "
+             "baseline THETA0 and the tuned runs (range of the five optimizers' mean RMSE_h over ten seeds).", "",
+             "| dataset | Allan J | Allan RMSE_h (m) | Allan NIS (dof) | baseline J | baseline RMSE_h (m) | tuned RMSE_h (m) |",
+             "|---|---:|---:|---:|---:|---:|---|"]
+    for _, r in df.iterrows():
+        lines.append(f"| {r['dataset']} | {r['fitness']:.2f} | {r['rmse_h']:.2f} | {r['mean_nis']:.2f} ({r['nis_dof']}) | "
+                     f"{r['baseline_fitness']:.2f} | {r['baseline_rmse_h']:.2f} | "
+                     f"{r['tuned_rmse_h_min']:.2f}–{r['tuned_rmse_h_max']:.2f} |")
+    (out / "allan_ekf.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(lines))
+    return df
+
+
 def check():
     """White noise of density N gives sigma(tau) = N / sqrt(tau), across two pooled segments."""
     rng, dt, n = np.random.default_rng(0), 0.01, 0.003
@@ -262,5 +313,11 @@ if __name__ == "__main__":
     p.add_argument("--datasets", nargs="+", default=runner.ALLAN_DATASETS)
     p.add_argument("--out", default=str(OUT))
     p.add_argument("--check", action="store_true")
+    p.add_argument("--score", action="store_true", help="score the Allan-variance EKF on the benchmark drives")
     a = p.parse_args()
-    check() if a.check else main(a.datasets, runner.ALLAN_ROOTS, a.out)
+    if a.check:
+        check()
+    elif a.score:
+        score(out=a.out)
+    else:
+        main(a.datasets, runner.ALLAN_ROOTS, a.out)

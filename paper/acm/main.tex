@@ -1,0 +1,602 @@
+%% Joint tuning of Q and R in a GPS-IMU EKF: a benchmark of five optimizers on eight drives.
+%% ACM journal format (acmart.cls v2.22, acmsmall). The text is the same as ../elsevier/main.tex.
+%% Build: pdflatex main && bibtex main && pdflatex main && pdflatex main  (or upload this folder to Overleaf).
+%% "nonacm" typesets a preprint without the ACM copyright block and publication footer. For submission to an
+%% ACM journal remove it and set \acmJournal, \setcopyright etc. as the journal asks; add "review,anonymous"
+%% for a double-blind review, or replace acmsmall by sigconf for a conference.
+
+\documentclass[acmsmall,screen,nonacm]{acmart}
+
+\usepackage{booktabs}
+\usepackage{xurl}
+\graphicspath{{figures/}}
+\newcommand{\rmseh}{\mathrm{RMSE}_h}
+
+\begin{document}
+
+\title[Joint tuning of the noise covariances of a GPS--IMU EKF]{Joint tuning of the noise covariances of a
+GPS--IMU extended Kalman filter: a benchmark of five black-box optimizers on eight drives}
+
+\author{Anish Verma}
+\affiliation{%
+  \institution{Netaji Subhas University of Technology}
+  \department{Department of Mechanical Engineering}
+  \city{New Delhi}
+  \country{India}}
+
+\author{Adrishikhar Deka}
+\affiliation{%
+  \institution{Netaji Subhas University of Technology}
+  \department{Department of Mechanical Engineering}
+  \city{New Delhi}
+  \country{India}}
+
+\author{Raghav Anthwal}
+\affiliation{%
+  \institution{Netaji Subhas University of Technology}
+  \department{Department of Mechanical Engineering}
+  \city{New Delhi}
+  \country{India}}
+
+\author{Sanvi Shokeen}
+\affiliation{%
+  \institution{Netaji Subhas University of Technology}
+  \department{Department of Mechanical Engineering}
+  \city{New Delhi}
+  \country{India}}
+
+\author{Vijayant Agarwal}
+\authornote{Corresponding author (to be confirmed).}
+\affiliation{%
+  \institution{Netaji Subhas University of Technology}
+  \department{Department of Mechanical Engineering}
+  \city{New Delhi}
+  \country{India}}
+%% Emails (\email{...}) and ORCIDs (\orcid{...}) to be added for each author.
+
+\renewcommand{\shortauthors}{Verma et al.}
+
+\begin{abstract}
+The process noise $Q$ and measurement noise $R$ of a GPS--IMU Kalman filter set how far it trusts each sensor,
+yet they are usually chosen by hand. We tune both together, offline, with five black-box optimizers: a genetic
+algorithm (GA), particle swarm optimization (PSO), differential evolution (DE), the grey wolf optimizer (GWO)
+and Bayesian optimization (BO). Each tunes up to seven log-scaled noise values of one 16-state extended Kalman
+filter (EKF) under the same score, search range and budget of 1,000 filter runs, over ten seeds. The score is
+the horizontal position error, weighted by how far the normalized innovation squared (NIS) lies from its
+expected value. The test bench has eight drives: two public drives whose GPS we degrade in three stretches, three
+car drives recorded with our own low-cost rig, and three public city drives whose GPS we compute from raw
+receiver data and use as they are. Tuning lowered the whole-drive error on every drive: by 45--72\,\% on the
+degraded public drives, by 14--24\,\% on our cars, and from 92--323\,m to 19--60\,m on the city drives. Most of
+the gain comes from GPS outages, where the tuned filter drifts far less on the IMU alone. Where GPS is clean on
+the degraded public drives it is no better than the untuned one, and in real urban gaps it at best matched a
+held GPS fix, except through a 35\,s tunnel. BO led after 200 evaluations on six of eight drives; DE was
+significantly worse than the best optimizer on all eight; GA, PSO, GWO and BO usually ended close together. On
+held-out noise the tuned filters' error rose by 30--60\,\%, and a constant $R$ left the filter about ten times
+overconfident in poor GPS and up to 60 times underconfident in good GPS.
+\end{abstract}
+
+%% Generate the CCS concepts and their XML with the ACM tool (https://dl.acm.org/ccs) before submission;
+%% the terms below are the intended choice.
+\ccsdesc[500]{Computing methodologies~Search methodologies}
+\ccsdesc[300]{Computer systems organization~Sensors and actuators}
+\ccsdesc[100]{Computing methodologies~Modeling and simulation}
+
+\keywords{Extended Kalman filter, GPS--IMU fusion, noise covariance tuning, Bayesian optimization,
+metaheuristics, GPS outage, urban navigation}
+
+\maketitle
+
+%% ===========================================================================================================
+\section{Introduction}\label{sec:intro}
+
+A GPS receiver gives a position about once a second, with errors of a few metres, and fails under bridges, in
+tunnels and between tall buildings. An inertial measurement unit (IMU) measures acceleration and rotation rate
+hundreds of times a second, but its readings must be integrated twice, so a small bias grows into a large drift
+within a minute. The Kalman filter \citep{kalman1960} combines the two: it predicts with the IMU and corrects
+with each GPS fix.
+
+Two matrices set the balance. The process noise $Q$ enters the predicted covariance and the measurement noise
+$R$ enters the gain:
+\begin{equation}
+P_k^- = F_k P_{k-1} F_k^{\top} + Q, \quad K_k = P_k^- H^{\top}\left(H P_k^- H^{\top} + R\right)^{-1}.
+\label{eq:kf}
+\end{equation}
+If $Q$ is too large or $R$ too small, the filter follows every jump of the GPS. If $Q$ is too small or $R$ too
+large, it trusts the IMU and drifts. The ratio of the two, not either alone, sets the behaviour, so they must be
+tuned together. In practice engineers set them by trial and error.
+
+Many studies tune $Q$ or $R$ with one optimizer and compare the result with a hand-tuned filter. Few compare
+several optimizers on the same filter, data and budget, report the spread over random seeds, or test the tuned
+values on data not used for tuning. Fewer still ask where along a drive the gain comes from. This paper does all
+four. Its contributions are:
+\begin{itemize}
+\item a controlled benchmark of GA, PSO, DE, GWO and BO tuning $Q$ and $R$ of one 16-state EKF, with ten seeds
+each and pairwise rank tests;
+\item a test bench of eight drives: two public drives with degraded GPS, three drives from our own low-cost rig
+with map-traced ground truth, and three public city drives with real GPS outages, including a 35\,s tunnel;
+\item a breakdown of the error into stretches with and without GPS, which shows that tuning mainly helps the
+filter bridge outages;
+\item an out-of-sample test on new noise draws and other vehicles, and a check of filter consistency inside and
+outside degraded stretches.
+\end{itemize}
+
+Section~\ref{sec:related} reviews related work. Section~\ref{sec:problem} defines the filter and the tuning
+problem, and Section~\ref{sec:setup} the data, optimizers and protocol. Section~\ref{sec:results} gives the
+results, Section~\ref{sec:discussion} discusses their limits, and Section~\ref{sec:conclusion} concludes.
+
+%% ===========================================================================================================
+\section{Related work}\label{sec:related}
+
+Published methods for setting $Q$ and $R$ fall into a few families. Statistical methods estimate the noise from
+sensor data, for example by Allan variance \citep{ieee952} or Monte Carlo simulation \citep{tavares2024}.
+Metaheuristics search $Q$ and $R$ and score each candidate by filter error: genetic algorithms combined with
+design of experiments \citep{zhang2020}, hybrids of PSO and GA for INS/GNSS process noise
+\citep{najjarnasab2025}, and PSO for an unscented filter \citep{malabo2026}. Bayesian optimization needs fewer
+trials and has tuned filters for vehicle sideslip \citep{bertipaglia2022}, with attention to consistency
+\citep{chen2021}, and for underwater vehicles \citep{nitsch2023}; \citet{stenger2022} compared it with
+metaheuristics on control problems. Adaptive filters update $Q$ and $R$ online from the innovations
+\citep{zhou2026}. Our study belongs to the offline, black-box family and asks which optimizer does the job best
+under equal conditions, and on which parts of a drive tuning pays off.
+
+%% ===========================================================================================================
+\section{Filter and tuning problem}\label{sec:problem}
+
+\subsection{The filter}
+The EKF has 16 states: position, velocity, attitude as a unit quaternion, and the accelerometer and gyroscope
+biases, in a local east--north--up frame. Every IMU sample drives a prediction \citep{sola2017}; every GPS fix
+drives an update with position and, where the receiver gives it, velocity. $Q$ is given as continuous noise
+densities and scaled by each time step. A plausibility rule discards a fix the vehicle could not have reached
+since the last accepted one (25\,m plus a top speed times the elapsed time: 6\,m/s for the iNav-WHU vehicle,
+35\,m/s for the cars), and the filter then keeps its IMU prediction. $Q$ and $R$ are diagonal and constant over
+a run.
+
+\subsection{Decision vector}
+The optimizers search $\theta$, the base-10 logarithms of seven noise values: accelerometer and gyroscope white
+noise ($q_{acc}$, $q_{gyro}$), their bias random walks ($q_{ba}$, $q_{bg}$), and GPS horizontal, vertical and
+velocity noise ($r_{xy}$, $r_z$, $r_{vel}$). The search range is $\theta_0 \pm 4$ for the $Q$ terms and
+$\theta_0 \pm 3$ for the $R$ terms, where $\theta_0$ is a baseline set from the first 10\,s of IMU data and the
+receiver's stated accuracy. A parameter with no effect is not searched: the iNav-WHU receiver gives no velocity,
+so six values are tuned there and seven on the other drives.
+
+\subsection{Score}
+Accuracy is the horizontal position error over the whole drive,
+\begin{equation}
+\rmseh = \sqrt{\frac{1}{N}\sum_{i=1}^{N}\left[(e_i-\hat e_i)^2 + (n_i-\hat n_i)^2\right]},
+\label{eq:rmse}
+\end{equation}
+taken at the $N$ ground-truth epochs. Accuracy alone can reward a filter whose stated confidence is wrong. The
+NIS of an update, $\nu_k^{\top} S_k^{-1}\nu_k$, has a mean equal to the number of GPS channels, $d$, when the
+filter is consistent \citep{barshalom2001}. The optimizers minimize
+\begin{equation}
+J(\theta) = \rmseh(\theta)\left(1 + \left|\log_{10}\frac{\overline{\mathrm{NIS}}(\theta)}{d}\right|\right),
+\label{eq:score}
+\end{equation}
+so a consistent filter scores its $\rmseh$, and one ten times over- or underconfident scores twice that. A run
+that diverges scores $10^6$.
+
+%% ===========================================================================================================
+\section{Experimental setup}\label{sec:setup}
+
+\subsection{Data}
+Table~\ref{tab:data} lists the eight drives. They fall into three groups that test different things.
+
+\begin{table}
+\caption{The eight drives. $d$: GPS channels in each update. GPS error: horizontal RMS error of the receiver's
+fixes against the truth, at the fixes only, before any added degradation. Receivers: u-blox F9P and M6, Septentrio
+mosaic-X5; references: Applanix POS LV, NovAtel SPAN-CPT7.}
+\label{tab:data}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}lllllccl@{}}
+\toprule
+Drive & Length & IMU & GNSS & Ground truth & $d$ & GPS error & GPS condition \\
+\midrule
+playground00 & 1.71\,km, 1,327\,s & ADIS16465, 200\,Hz & F9P, 1\,Hz & nav.-grade GNSS/INS & 3 & 1.1\,m & 3 added stretches \\
+street00     & 1.67\,km, 1,374\,s & ADIS16465, 200\,Hz & F9P, 1\,Hz & nav.-grade GNSS/INS & 3 & 1.0\,m & 3 added stretches \\
+carA--carC   & 3.7--6.7\,km, 414--552\,s & MPU-9250, 100\,Hz & M6, 0.5\,Hz & map-traced (OSM) & 5 & 5.3--6.8\,m & as recorded \\
+PPC Nagoya run 1      & 4.46\,km, 1,530\,s & ADIS16505-2, 100\,Hz & mosaic-X5 & POS LV 220 & 6 & 5.4\,m & gaps up to 111\,s \\
+UrbanNav Odaiba       & 6.48\,km, 1,241\,s & Tamagawa TAG264, 50\,Hz & F9P & POS LV620 & 6 & 4.9\,m & gaps up to 79\,s \\
+CardiffNav seq.~04    & 2.48\,km, 142\,s & 3DM-GX5, 500\,Hz & F9P & SPAN-CPT7 & 6 & 3.0\,m & 35\,s tunnel \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Public drives with added degradation.}
+Of 93 public recordings converted to one format, three had IMU, GPS and an accurate reference over the same
+time. We use two drives of the iNav-WHU (i2Nav-Robot) data \citep{inavwhu}, \textit{playground00} and
+\textit{street00}, whose truth is a post-processed GNSS/INS solution with a navigation-grade IMU, good to about
+2\,cm. The third, the
+ETH Zurich flight \citep{majdik2017}, was dropped: its 10\,Hz IMU drifts hundreds of metres to kilometres in any
+outage of the length used here, so the outage alone would decide its result. The iNav-WHU GPS is good to about
+1\,m, so we degrade it in three stretches of 76.2\,m of travel centred at 25, 50 and 75\,\% of the path: about
+5\,m of white error in the first, about 15\,m in the second, and no fixes in the third
+(Fig.~\ref{fig:sections}). The stretches last 52--65\,s. The filter is not told when GPS degrades. All
+optimizers tune on the same draw of noise; three more draws are kept back for testing.
+
+\begin{figure}
+\centering
+\includegraphics[width=0.7\linewidth]{fig3_2_gps_sections}
+\caption{Horizontal error of the GPS fixes on playground00. Grey: raw receiver. Dots: fixes used for tuning,
+with the three degraded stretches shaded.}
+\label{fig:sections}
+\end{figure}
+
+\paragraph{Own rig.}
+We recorded three car drives (carA--carC, up to 24\,m/s) with a low-cost rig: an ESP32 board, an MPU-9250 IMU
+at 100\,Hz and a u-blox M6 receiver giving position, speed and course every 2\,s, so $d = 5$. The rig has no
+reference system, so the truth is traced from the map: the fixes are matched to OpenStreetMap roads \citep{osm}
+with a hidden Markov model \citep{newson2009}, and the truth follows the centre line of the roads driven
+(Fig.~\ref{fig:truth}). Across the road it comes from the map alone; along the road it follows the GPS, smoothed
+by the receiver's speed. The raw fixes are 5.3--6.8\,m (RMS) from this truth, almost all across the road. Part
+of this is GPS error and part is the truth's own: a car in its lane is metres from the centre line. The car
+drives were not degraded.
+
+\begin{figure}
+\centering
+\includegraphics[width=0.75\linewidth]{fig3_3_rig_truth}
+\caption{Map-traced truth for carB. Top left: road centre line (red) and GPS fixes (blue). Top right: the point
+of largest disagreement. Bottom: GPS minus truth along and across the road.}
+\label{fig:truth}
+\end{figure}
+
+\paragraph{Public city drives.}
+Three more public drives come from cars in city centres: run 1 of the PPC-Dataset in Nagoya
+\citep{ppc2024}, the Odaiba drive of the UrbanNav Tokyo data \citep{urbannav2021}, and sequence 04 of CardiffNav
+\citep{cardiffnav2025}, which passes through the 715\,m Queen's Gate Tunnel in Cardiff Bay. Each has a
+navigation-grade GNSS/INS reference as ground truth. None publishes a position per epoch, only the receiver's raw
+observations, so we compute the fixes with RTKLIB \citep{takasu2009}. We use single-point positioning, as a
+standalone receiver would, with velocity from the Doppler shifts. The solution uses GPS, GLONASS, Galileo, QZSS
+and BeiDou above 15$^{\circ}$ elevation, broadcast orbits, broadcast ionosphere and a standard troposphere
+model, at 1\,Hz, with receiver autonomous integrity monitoring (RAIM) on. We do not use RTK corrections, so the
+fixes have the metre-level error of an ordinary receiver: 5.4, 4.9 and 3.0\,m RMS at the fixes. The filter uses
+all six channels ($d = 6$), and $\theta_0$ takes its GPS terms from the standard deviations RTKLIB reports.
+
+We add no degradation to these drives: the city already provides it. Only 70, 73 and 77\,\% of seconds have a
+fix. PPC has gaps of 111, 101, 57 and 49\,s; Odaiba of 79, 61, 46 and 36\,s; CardiffNav crosses its tunnel in
+35\,s at 22\,m/s. Times were aligned to GPS time; CardiffNav's IMU and truth are stamped in UTC and were shifted
+by 18\,s, which the fixes confirm (median error 2.8\,m at 18\,s against 16--21\,m at 17 or 19\,s). On Odaiba
+and CardiffNav the car moves within the first 8\,s and 2\,s, so the 10\,s window used for $\theta_0$ contains
+driving and sets the IMU noise of the baseline too high.
+
+\subsection{Optimizers}
+All five optimizers see only the score of each candidate. Each uses a population or batch of 100, includes
+$\theta_0$ in its first population, and draws from its own random stream (Table~\ref{tab:opt}). GA
+\citep{holland1975} uses tournaments of three, blend crossover and Gaussian mutation, and keeps two elites. PSO
+\citep{kennedy1995,shi1998} uses an inertia weight that falls from 0.9 to 0.4. DE \citep{storn1997} uses the
+DE/rand/1/bin scheme. GWO \citep{mirjalili2014} moves each wolf toward the three best points found so far. BO
+\citep{jones1998} fits a Gaussian process \citep{rasmussen2006} to the log score, picks each batch of 100 by
+expected improvement, and spreads the batch with the Kriging believer \citep{ginsbourger2010}.
+
+\begin{table}
+\caption{Optimizer settings (1,000 evaluations per seed, seeds 1--10).}
+\label{tab:opt}
+\centering
+\footnotesize
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lp{3.6cm}p{7.6cm}@{}}
+\toprule
+ & Structure & Main settings \\
+\midrule
+GA  & 100, then 98 children $\times$ 9 & Tournament 3, BLX-0.5 (0.9), mutation 0.2, 2 elites \\
+PSO & 100 $\times$ 10 & Inertia $0.9 \rightarrow 0.4$, $c_1 = c_2 = 1.494$, speed cap 20\,\% \\
+DE  & 100 $\times$ (1 + 9) & DE/rand/1/bin, $F = 0.7$, $CR = 0.9$ \\
+GWO & 100 $\times$ 10 & Best three so far lead, $a: 2 \rightarrow 0$ \\
+BO  & 100 + 9 batches of 100 & GP, Mat\'ern-5/2, log EI, Kriging believer \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsection{Protocol}
+Each optimizer gets 1,000 filter runs per seed and ten seeds per drive. A GPU copy of the filter scores the ten
+seeds' candidates together, 1,000 at a time, in 64-bit arithmetic. It agreed with the CPU reference to within
+$10^{-6}$ on every drive. A few of the 24 test candidates per drive were numerically chaotic: starting the CPU
+filter $10^{-9}$\,m away changed their score by up to 28\,\%, so they were left out of that check. Every reported
+number is recomputed on the CPU reference. Optimizers are compared by the two-sided Mann--Whitney U test
+\citep{mann1947} over the ten final scores, with Holm's correction \citep{holm1979} for the ten pairs on each
+drive. The benchmark took 14.1\,h on an RTX 4060 laptop GPU for the first five drives and about 5.1\,h more for
+the three city drives.
+
+\subsection{Reference points and error breakdown}
+We compare each tuned filter with two references. The \emph{baseline} is the same EKF with $\theta_0$. \emph{GPS
+alone} holds the last fix until the next arrives, which is what a receiver delivers in real time; joining fixes
+by straight lines would use future data. To see where the error comes from, we split the ground-truth epochs of
+each drive into three sets: \emph{GPS available}, where the last fix is at most 1.5 median fix intervals old;
+\emph{clean}, the available epochs outside the added degraded stretches (the same set on drives without added
+stretches); and \emph{outage}, the rest. Equation~\eqref{eq:rmse} is then evaluated on each set separately.
+
+%% ===========================================================================================================
+\section{Results}\label{sec:results}
+
+\subsection{Accuracy}
+Table~\ref{tab:results} gives the result after 1,000 evaluations. Tuning lowered $\rmseh$ on every drive: by
+about 72\,\% on playground00 and 45\,\% on street00, by 14--24\,\% on the cars, and by 70--93\,\% on the city
+drives, where the baseline is far off. DE was significantly worse than the best optimizer on all eight drives.
+On the iNav-WHU drives BO had the lowest mean score and beat GA and DE significantly, but not PSO or GWO. On our
+cars GA, PSO, GWO and BO ended within 0.03 of each other in score, and no pair among them differs
+significantly. On the city drives the optimizers spread further apart. On PPC, PSO and BO led and PSO beat GA,
+DE and GWO significantly. On Odaiba only DE stood apart. On CardiffNav GWO had the lowest mean, 22.5\,m against
+40--59\,m for the others, but the spread between seeds was so wide (standard deviation 20--29\,m) that only its
+lead over DE was significant.
+
+\begin{table}
+\caption{Whole-drive $\rmseh$ (m) after 1,000 evaluations, mean $\pm$ standard deviation over ten seeds.
+Bold: lowest mean score $J$. $^{\ast}$: score significantly worse than the best (Holm-adjusted $p < 0.05$). GPS:
+last fix held.}
+\label{tab:results}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Drive ($d$) & GPS & Baseline $\theta_0$ & GA & PSO & DE & GWO & BO \\
+\midrule
+playground00 (3) & 9.74 & 6.58 & 1.856 $\pm$ 0.021$^{\ast}$ & 1.830 $\pm$ 0.028 & 1.875 $\pm$ 0.044$^{\ast}$ & 1.818 $\pm$ 0.034 & \textbf{1.805 $\pm$ 0.032} \\
+street00 (3)     & 10.16 & 3.94 & 2.170 $\pm$ 0.089$^{\ast}$ & 2.066 $\pm$ 0.049 & 2.274 $\pm$ 0.184$^{\ast}$ & 2.217 $\pm$ 0.136 & \textbf{2.050 $\pm$ 0.039} \\
+carA (5)         & 17.18 & 7.95 & 6.658 $\pm$ 0.015 & 6.652 $\pm$ 0.009 & 6.675 $\pm$ 0.018$^{\ast}$ & \textbf{6.649 $\pm$ 0.009} & 6.645 $\pm$ 0.010 \\
+carB (5)         & 14.11 & 6.35 & 5.449 $\pm$ 0.020 & \textbf{5.452 $\pm$ 0.035} & 5.478 $\pm$ 0.036$^{\ast}$ & 5.453 $\pm$ 0.027 & 5.454 $\pm$ 0.032 \\
+carC (5)         & 14.04 & 8.93 & 6.819 $\pm$ 0.042 & \textbf{6.804 $\pm$ 0.047} & 6.873 $\pm$ 0.033$^{\ast}$ & 6.834 $\pm$ 0.031 & 6.810 $\pm$ 0.050 \\
+PPC Nagoya (6)   & 33.69 & 192.55 & 34.29 $\pm$ 2.17$^{\ast}$ & \textbf{31.75 $\pm$ 2.44} & 37.85 $\pm$ 2.03$^{\ast}$ & 35.31 $\pm$ 0.59$^{\ast}$ & 32.52 $\pm$ 2.38 \\
+UrbanNav Odaiba (6) & 18.32 & 92.20 & 20.02 $\pm$ 2.21 & 18.78 $\pm$ 1.59 & 27.57 $\pm$ 5.68$^{\ast}$ & \textbf{18.95 $\pm$ 1.20} & 19.18 $\pm$ 3.09 \\
+CardiffNav 04 (6) & 197.20 & 322.79 & 40.89 $\pm$ 21.57 & 59.40 $\pm$ 29.46 & 54.64 $\pm$ 20.36$^{\ast}$ & \textbf{22.47 $\pm$ 22.31} & 40.08 $\pm$ 27.29 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The comparison with GPS alone depends on the drive. On the iNav-WHU drives every tuned filter beat the held GPS
+by about 8\,m. On PPC the best optimizers matched it (31.8--32.5\,m against 33.7\,m). On Odaiba the held GPS was
+slightly better than every tuned filter (18.3\,m). Each of Odaiba's four longest gaps falls on a stop of the car,
+so a held fix stays almost exactly right, while the filter has nothing to tell it the car is still and drifts on
+the IMU. On CardiffNav the held GPS falls about 0.7\,km behind the car by the end of the tunnel, and every tuned
+filter beat it by a wide margin.
+
+\subsection{Speed of search}
+After the first 100 evaluations no optimizer was significantly ahead. Once BO's model began to choose points it
+pulled ahead: its mean best score was the lowest at 200 evaluations on six of the eight drives and at 500 on five
+(Fig.~\ref{fig:conv}, Table~\ref{tab:conv}). On street00 it had, after 500 evaluations, a lower mean than GA, DE
+and GWO reached after 1,000. On our cars the gap closed by about 500 evaluations. On the city drives the curves
+were still falling at 1,000 evaluations, and on CardiffNav GWO pulled away after about 300. No optimizer had
+clearly finished: on average a run reached 99\,\% of its final improvement only after 520--920 evaluations.
+
+\begin{figure}
+\centering
+\includegraphics[width=\linewidth]{convergence_8}
+\caption{Best score found so far, mean of ten seeds (line) and best to worst seed (band), log scale. Dashed:
+baseline $\theta_0$.}
+\label{fig:conv}
+\end{figure}
+
+\begin{table}
+\caption{Mean best score $J$ after $k$ evaluations (lowest in bold).}
+\label{tab:conv}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lcccccc@{}}
+\toprule
+Drive & $k$ & GA & PSO & DE & GWO & BO \\
+\midrule
+playground00 & 200 & 2.228 & 2.126 & 2.541 & 2.103 & \textbf{2.034} \\
+             & 500 & 1.939 & 1.896 & 2.119 & 1.935 & \textbf{1.855} \\
+street00     & 200 & 2.873 & 2.574 & 3.253 & 2.781 & \textbf{2.448} \\
+             & 500 & 2.342 & 2.267 & 2.658 & 2.371 & \textbf{2.166} \\
+carA         & 200 & 7.074 & 7.119 & 6.897 & 6.772 & \textbf{6.728} \\
+             & 500 & 6.707 & 6.718 & 6.775 & \textbf{6.674} & 6.676 \\
+carB         & 200 & 5.772 & 5.728 & 5.701 & 5.651 & \textbf{5.594} \\
+             & 500 & 5.511 & 5.528 & 5.552 & 5.500 & \textbf{5.498} \\
+carC         & 200 & 7.058 & 7.036 & 7.073 & 7.023 & \textbf{6.964} \\
+             & 500 & 6.890 & 6.874 & 6.962 & 6.875 & \textbf{6.865} \\
+PPC          & 200 & 47.06 & 45.24 & 51.28 & 48.78 & \textbf{43.17} \\
+             & 500 & 38.43 & 36.53 & 46.81 & 39.15 & \textbf{35.81} \\
+Odaiba       & 200 & 47.72 & \textbf{39.22} & 50.49 & 40.09 & 41.19 \\
+             & 500 & 30.08 & 22.50 & 41.67 & \textbf{22.00} & 23.86 \\
+CardiffNav   & 200 & \textbf{94.56} & 137.24 & 132.32 & 104.11 & 126.15 \\
+             & 500 & 78.46 & 84.43 & 99.16 & \textbf{39.79} & 67.80 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsection{Where the gain comes from}
+Table~\ref{tab:split} splits the error by GPS availability. On the iNav-WHU drives the outage decides the
+result. During the outage the baseline drifted to 30.3\,m and 15.1\,m RMS, and the held GPS to 44\,m; the tuned
+filters held 1.5--2.5\,m and 2.4--4.1\,m. When GPS returned, the baseline was 71.4\,m off on playground00 and
+34.7\,m off on street00, against 1.2--4.3\,m and 4.4--7.9\,m for the best seed of each optimizer
+(Fig.~\ref{fig:outage}). In the 15\,m stretch, where the fixes were about 17\,m off, the tuned filters held
+5.8--7.3\,m against 9.1--10.0\,m for the baseline (Fig.~\ref{fig:stretch}).
+
+Where GPS was clean the picture reversed. The tuned filters were 0.03--0.12\,m worse than the baseline
+(1.23--1.39\,m against 1.20--1.27\,m), because they trust GPS less. They were still better than the held GPS on
+playground00 (1.53\,m) and level with it on street00 (1.31\,m). Tuning thus trades a little accuracy in good GPS
+for a large gain in outages. Our cars have no gaps longer than the 2\,s fix interval, so their error is the same
+in every column of the split.
+
+\begin{table}
+\caption{Horizontal RMSE (m) split by GPS availability. Available: last fix at most 1.5 fix intervals old. Clean:
+available and outside the added degraded stretches; on the city drives, which have none, it equals Available.
+Outage: the rest. Tuned: range of the five optimizers' means over ten seeds.}
+\label{tab:split}
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Drive & Method & Whole drive & GPS available & Clean & Outage \\
+\midrule
+playground00 & GPS, last fix held & 9.74 & 3.88 & 1.53 & 44.3 \\
+             & Baseline $\theta_0$ & 6.58 & 2.43 & 1.27 & 30.3 \\
+             & Tuned & 1.80--1.88 & 1.81--1.84 & 1.37--1.39 & 1.5--2.5 \\
+street00     & GPS, last fix held & 10.16 & 4.08 & 1.31 & 44.5 \\
+             & Baseline $\theta_0$ & 3.94 & 2.40 & 1.20 & 15.1 \\
+             & Tuned & 2.05--2.27 & 2.03--2.14 & 1.23--1.30 & 2.4--4.1 \\
+\midrule
+PPC Nagoya   & GPS, last fix held & 33.69 & 6.55 & 6.55 & 62.2 \\
+             & Baseline $\theta_0$ & 192.55 & 5.91 & 5.91 & 360.4 \\
+             & Tuned & 31.75--37.85 & 8.16--12.65 & 8.16--12.65 & 58.0--67.8 \\
+UrbanNav Odaiba & GPS, last fix held & 18.32 & 7.01 & 7.01 & 34.0 \\
+             & Baseline $\theta_0$ & 92.20 & 6.82 & 6.82 & 180.8 \\
+             & Tuned & 18.78--27.57 & 5.10--5.38 & 5.10--5.38 & 35.9--53.4 \\
+CardiffNav 04 & GPS, last fix held & 197.20 & 3.65 & 3.65 & 409.0 \\
+             & Baseline $\theta_0$ & 322.79 & 74.08 & 74.08 & 655.9 \\
+             & Tuned & 22.47--59.40 & 7.78--14.81 & 7.78--14.81 & 43.3--119.7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On the city drives, too, the baseline loses its accuracy in the gaps. While fixes arrived it was 5.9 and
+6.8\,m off on PPC and Odaiba, about as close as the held GPS, but in the gaps it drifted to 360 and 181\,m RMS.
+On CardiffNav it leaves the tunnel 1.3\,km off and is still 141\,m off on average over the next 30\,s, so even
+its GPS-available error is 74\,m. The tuned values differ from $\theta_0$ mostly in $r_{xy}$, which they raise
+by 1.5--3 decades on PPC and CardiffNav, so the filter discounts single noisy fixes. In the gaps this brought
+the tuned filters down to 58--68\,m on PPC and 36--53\,m on Odaiba, which is no better than holding the last
+fix (62.2 and 34.0\,m). Only through the tunnel did they beat the held GPS by a wide margin: 43--120\,m against
+409\,m (Fig.~\ref{fig:tunnel}). With fixes available the drives differ. On Odaiba the tuned filters were
+better than both references (5.1--5.4\,m against 6.8 and 7.0\,m). On PPC they were worse (8.2--12.7\,m against
+5.9 and 6.6\,m), and not only while recovering from gaps: in the epochs more than 30\,s after any gap of 10\,s
+or more they scored 7.7--13.0\,m against 5.0\,m for the baseline. Having learned to discount fixes, they follow
+good ones slowly. The city drives thus repeat the first half of the iNav-WHU pattern, a large gain over the
+baseline in the gaps, but not the second: in real urban gaps the tuned filter at best matched a held fix,
+except in the tunnel.
+
+\begin{figure}
+\centering
+\includegraphics[width=0.6\linewidth]{fig4_3_outage_end}
+\caption{Horizontal error when GPS returns after the outage: baseline and the best seed of each optimizer.}
+\label{fig:outage}
+\end{figure}
+
+\begin{figure}
+\centering
+\includegraphics[width=\linewidth]{fig4_5_sections}
+\caption{Horizontal error around the three degraded stretches (shaded) of playground00 (top) and street00
+(bottom): baseline (dashed) and the best seed of each optimizer; grey dots are GPS fixes.}
+\label{fig:stretch}
+\end{figure}
+
+\begin{figure}
+\centering
+\includegraphics[width=0.6\linewidth]{fig4_7_tunnel}
+\caption{Horizontal error through the Queen's Gate Tunnel on CardiffNav sequence 04 (shaded: no fixes from 42.9
+to 77.9\,s), log scale: GPS with the last fix held, the baseline (dashed) and the best seed of each optimizer.
+The held GPS falls 0.68\,km behind and the baseline drifts 1.26\,km; the best seeds leave the tunnel 21--74\,m
+off.}
+\label{fig:tunnel}
+\end{figure}
+
+\subsection{The car drives}
+The tuned car filters ended at 6.65, 5.45 and 6.81\,m: far better than the held GPS (14.0--17.2\,m) but almost
+equal to the fixes' own error when joined by straight lines (6.54, 5.31 and 6.83\,m). The filter fills the 2\,s
+gaps between fixes; it does not place the car better than the GPS. The truth sets this floor, since most of the
+GPS error lies across the road, where neither sensor can tell the filter which lane the car is in. The
+optimizers found this on their own: in 19 of the 150 near-best car runs $r_{xy}$ sits on the lower edge of its
+range, which tells the filter to follow the GPS as closely as it can.
+
+\subsection{Consistency}
+A mean NIS near $d$ is what the score asks for, so it proves little. Split by stretch, the tuned iNav-WHU filters
+have a mean NIS of 32--35 inside the noisy stretches and 0.05--0.11 outside them, against an expected 3: about ten
+times overconfident in poor GPS and 30--60 times underconfident in good GPS. All five optimizers show the same
+split. A constant $R$ cannot describe both a 1\,m and a 15\,m receiver. On the city drives the mean NIS of the
+tuned filters lay between 4.8 and 6.4 for $d = 6$, except on CardiffNav, where GA and GWO ended at 10.7--10.8:
+their most accurate settings are overconfident, and the score accepts this because the gain in $\rmseh$
+outweighs the consistency penalty. The city drives have no added stretches, so we split their updates at the
+median of the horizontal accuracy RTKLIB reports for each fix. The reported accuracy separates the fixes only
+weakly (3.6 against 4.7\,m on PPC), while their true error differs more (2.6 against 7.2\,m RMS). Still, the
+tuned filters show the iNav-WHU split in milder form: a mean NIS of 1.3--4.8 for the updates with low reported
+$\sigma$ and 7.6--17.4 for those with high $\sigma$, against an expected 6.
+
+\subsection{Held-out data}
+Every seed's best $\theta$ was scored, without further tuning, on three new noise draws (iNav-WHU) or on the two
+other cars (Fig.~\ref{fig:held}). On new noise the tuned values beat $\theta_0$ in 273 of 300 ($\theta$, draw)
+pairs, but their error rose by 30--60\,\% on average; three DE seeds scored 20--22\,m on one street00 draw, twice
+the untuned filter. The noise draw matters as much as the tuning: the untuned filter scored 5.0--24.8\,m and
+2.8--38.2\,m on the three draws of the two drives. Rankings changed: DE, last on the tuning data, ranked first on
+playground00's new noise. Values tuned on street00 scored 1.8--5.0\,m on playground00, better than its own
+$\theta_0$ (6.58\,m), but values tuned on playground00 were on average no better on street00 than its own
+$\theta_0$. Values tuned on one car stayed 0.03--0.7\,m behind the other cars' own tuned values, but their NIS
+did not carry over: on carC, values from carA and carB gave a median NIS of 17--26 against 5.
+
+The city drives come from three different cars and IMUs, and their GPS is real, so there is no noise to
+redraw, and values tuned for one car need not suit another. Their results are on the tuning data only. The
+PPC-Dataset holds two more Nagoya runs of the same car, which would allow a held-out test; we leave it for
+future work.
+
+\begin{figure}
+\centering
+\includegraphics[width=0.85\linewidth]{fig4_6_held_out}
+\caption{$\rmseh$ of every seed's best $\theta$ on its tuning data (filled) and on held-out data (hollow): the
+mean of three new noise draws for iNav-WHU, the mean of the two other cars for the cars. Dashed: $\theta_0$ on
+the same held-out data.}
+\label{fig:held}
+\end{figure}
+
+\subsection{Tuned values}
+Many different $\theta$ score almost equally well. Among runs within 5\,\% of the best score, $\log_{10}
+q_{acc}$ spans up to eight decades on iNav-WHU and up to seven on our cars, and several parameters often sit on the
+edge of the search range. The city drives give tighter ranges, because fewer runs come within 5\,\% of the best
+(4--13), but some still sit on an edge: $\log_{10} r_{xy}$ reaches the upper bound in three of the four
+near-best CardiffNav runs. The tuned numbers are working values for one drive, not the sensors' true noise. Measuring that noise does
+not replace tuning either. We set $q_{acc}$ and $q_{gyro}$ from an Allan-variance analysis \citep{ieee952} of
+the stretches where each IMU is at rest, and kept the other values at $\theta_0$. carA and CardiffNav never
+stand still: carA takes the mean of the other two cars, which share its IMU, and CardiffNav the values its
+dataset publishes, including the bias random walks. This filter scored within 0.1\,m of the baseline's
+$\rmseh$ on iNav-WHU and PPC, 6.4--8.1\,m against 6.4--8.9\,m on the cars, and 308\,m against 323\,m on
+CardiffNav; on Odaiba it was worse (129.6\,m against 92.2\,m). On every drive it stayed far from the tuned
+filters. The cars' stretches at rest last only 6--7\,s, with the engine running, so their values are rough.
+
+\subsection{Cost}
+An evaluation costs the same whichever optimizer proposed it; only BO's model adds time. Ten seeds took
+50--54\,min for GA, PSO, DE and GWO on the iNav-WHU drives and 8--11\,min on our cars; BO took 60--63\,min and
+21--24\,min. On the city drives the four population methods took 28\,min (PPC), 12\,min (Odaiba) and 15\,min
+(CardiffNav), and BO 40, 23 and 27\,min. The model adds a roughly fixed 9--14\,min per ten seeds: about a
+fifth on the iNav-WHU drives, and close to double on the shorter drives.
+
+%% ===========================================================================================================
+\section{Discussion}\label{sec:discussion}
+
+Four limits bound these results. First, $Q$ and $R$ are constant, which forces the split in NIS between good and
+poor GPS; an adaptive $R$ would change the filter under study and is left for future work. Second, each tuning
+uses one drive and one noise draw, which explains why the values move poorly between drives; tuning on several
+drives at once should give values that travel better. Third, the cars' map-traced truth cannot judge errors
+smaller than a lane, so their results show that tuning fills the gaps between fixes, not that it beats the GPS.
+A reference receiver on the rig would remove this limit. Fourth, the city results rest on one drive each and
+have no held-out test, and CardiffNav is short (142\,s) and dominated by one tunnel, so small changes in $\theta$
+move its error by tens of metres. Its optimizer ranking should be read with care.
+
+The error breakdown also changes what a fair comparison with GPS means. Over the whole drive the held GPS pays for
+every gap, so a filter beats it easily wherever gaps occur while the vehicle moves. The city drives show the
+limit of this: over the gaps of PPC and Odaiba the tuned filters were only level with the held fix, so their
+large whole-drive lead over the baseline says more about the baseline than about what tuning achieves. Where
+GPS is clean the three methods are within a few decimetres of each other on iNav-WHU. A paper that reports only the whole-drive
+error therefore overstates what tuning adds when GPS is good and understates what it adds in an outage.
+
+%% ===========================================================================================================
+\section{Conclusion}\label{sec:conclusion}
+
+Joint offline tuning of $Q$ and $R$ improved a 16-state GPS--IMU EKF on all eight drives tested, mainly by
+letting it bridge GPS outages on the IMU alone far better than the untuned filter: a one-minute added outage
+on iNav-WHU, real gaps of up to 111\,s in two cities and a 35\,s tunnel in a third. Only in the added outage and
+the tunnel did it also beat a receiver holding its last fix; in the urban gaps it at best matched one. Where GPS
+was clean the tuned filter was no better than the untuned one on the degraded public drives, and on PPC it was
+worse. Bayesian optimization found good values in the fewest filter runs; differential evolution with standard
+settings was consistently the weakest; GA, PSO, GWO and BO ended close together on most drives. The tuned
+values are specific to the data they were tuned on, and the mean NIS hides a filter that is overconfident in poor
+GPS and underconfident in good GPS. Optimizer choice matters less than the data and the score. A benchmark of
+tuning methods should report seeds, held-out data, error split by GPS availability and consistency split by
+condition, not one number on one drive.
+
+%% ===========================================================================================================
+\section*{Data and code availability}
+The code, configuration and results of every run are available at
+\url{https://github.com/Niterousnebula/Joint-Tuning-of-QR-Matricies-in-GPS-IMU-EKF}. The public drives are
+available from their sources \citep{inavwhu,ppc2024,urbannav2021,cardiffnav2025}. The three car drives of our
+rig, raw and processed, with their map-traced truth, are in the same repository.
+
+\begin{acks}
+This research did not receive any specific grant from funding agencies in the public, commercial, or
+not-for-profit sectors. The authors declare that they have no known competing financial interests or personal
+relationships that could have appeared to influence the work reported in this paper. We thank the authors of
+the iNav-WHU (i2Nav-Robot), PPC-Dataset, UrbanNav and CardiffNav datasets for making their data public.
+\end{acks}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{refs}
+
+\end{document}

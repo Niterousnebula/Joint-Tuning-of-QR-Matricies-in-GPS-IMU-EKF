@@ -2,12 +2,12 @@
 
 A Gaussian-process surrogate of the optimizer score is fitted to every candidate scored so far, and
 the next batch is the set of candidates with the highest expected improvement under that surrogate
-(batch selection by the Kriging believer). The math is in BAYESIAN_OPTIMIZATION.md.
+(batch selection by the Kriging believer). The math is in docs/BAYESIAN_OPTIMIZATION.md.
 
 Run from the repository root, e.g.:
-    python BO.py --dataset eth_outages_s0
-    python BO.py --max-evals 40 --population-size 8 --seeds 0 --out results/BO_smoke
-    python BO.py --backend cpu        # filterpy reference instead of the GPU batch
+    python -m optimizers.BO --dataset eth_outages_s0
+    python -m optimizers.BO --max-evals 40 --population-size 8 --seeds 0 --out results/BO_smoke
+    python -m optimizers.BO --backend cpu        # filterpy reference instead of the GPU batch
 
 Only BO.py and BO_config.py are optimizer-specific. The shared EKF, bounds, budget and fitness
 are imported from `ekf` and are not modified. The GP is written here with numpy and scipy only.
@@ -24,7 +24,7 @@ from scipy.special import erfcx
 from scipy.stats import norm, qmc
 
 import ekf
-import BO_config as cfg
+from optimizers import BO_config as cfg
 
 SQRT5 = np.sqrt(5.0)
 

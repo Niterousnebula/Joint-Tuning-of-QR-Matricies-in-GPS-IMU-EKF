@@ -511,7 +511,7 @@ def evals_to_converge(best_so_far, fraction=CONVERGENCE_FRACTION, start=1):
     Improvement is measured from J*(start) to the final J*(N). start is the end of the optimizer's first
     population (main.py passes the population size, 100), the same point for every optimizer: before it,
     each has only scored its initial population, and measuring from J*(1) made the result depend on
-    whether the first candidate happened to be THETA0 (REVIEW.md I4). A run that does not improve after
+    whether the first candidate happened to be THETA0 (docs/REVIEW.md I4). A run that does not improve after
     k = start converges at k = start.
     """
     best = np.asarray(best_so_far, dtype=float)

@@ -1,0 +1,397 @@
+% Joint tuning of Q and R in a GPS-IMU EKF: a benchmark of five optimizers.
+% IEEE conference format (IEEEtran). Build: pdflatex main && pdflatex main
+% (or upload this folder to Overleaf). Figures are in figures/, copied from report/figures/.
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+
+\graphicspath{{figures/}}
+\newcommand{\rmseh}{\mathrm{RMSE}_h}
+
+\begin{document}
+
+\title{Joint Tuning of the Noise Covariances of a GPS--IMU Extended Kalman Filter:\\
+A Benchmark of Five Black-Box Optimizers}
+
+\author{\IEEEauthorblockN{Anish Verma, Adrishikhar Deka, Raghav Anthwal, Sanvi Shokeen and Vijayant Agarwal}
+\IEEEauthorblockA{Department of Mechanical Engineering\\
+Netaji Subhas University of Technology, New Delhi, India}}
+
+\maketitle
+
+\begin{abstract}
+The process noise $Q$ and measurement noise $R$ of a GPS--IMU Kalman filter decide how far it trusts each
+sensor, yet they are usually set by hand. We tune both together, offline, with five black-box optimizers: a
+genetic algorithm (GA), particle swarm optimization (PSO), differential evolution (DE), the grey wolf optimizer
+(GWO) and Bayesian optimization (BO). Each tunes up to seven log-scaled noise values of one 16-state extended
+Kalman filter under the same score, search range and budget of 1,000 filter runs, over ten seeds. The score
+weighs horizontal position error by how far the normalized innovation squared (NIS) is from its expected value.
+We use two public drives whose GPS is degraded in three stretches, one of them a complete outage, and three car
+drives recorded with our own low-cost rig. Tuning cut whole-drive error from 6.58\,m to 1.81\,m and from
+3.94\,m to 2.05\,m on the public drives, mostly by bridging the outage, and by 14--24\,\% on the cars. BO led
+after 200 evaluations on all five drives; DE was significantly worse than the best optimizer on all five; GA,
+PSO, GWO and BO ended close together. On held-out noise the tuned filters' error rose by 30--60\,\%, rankings
+changed, and a constant $R$ left the filter ten times overconfident in poor GPS and up to 60 times
+underconfident in good GPS.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Extended Kalman filter, GPS--IMU fusion, noise covariance tuning, Bayesian optimization, metaheuristics, GPS outage
+\end{IEEEkeywords}
+
+\section{Introduction}
+A GPS receiver gives position about once a second, with errors of a few metres, and fails under bridges and
+in tunnels. An inertial measurement unit (IMU) measures acceleration and rotation rate hundreds of times a
+second, but its readings must be integrated twice, so a small bias grows into a large drift within a minute.
+The Kalman filter~\cite{kalman1960} combines the two: it predicts with the IMU and corrects with each GPS fix.
+
+Two matrices set the balance. The process noise $Q$ enters the predicted covariance and the measurement noise
+$R$ enters the gain,
+\begin{equation}
+P_k^- = F_k P_{k-1} F_k^{\top} + Q, \qquad K_k = P_k^- H^{\top}\left(H P_k^- H^{\top} + R\right)^{-1}.
+\end{equation}
+If $Q$ is too large or $R$ too small, the filter follows every jump of the GPS; in the opposite case it trusts
+the IMU and drifts. Their ratio, not either alone, sets the behaviour, so they must be tuned together. In
+practice they are set by trial and error.
+
+Many studies tune $Q$ or $R$ with one optimizer and compare it with a hand-tuned filter. Few compare several
+optimizers on the same filter, data and budget, report the spread over random seeds, or test the tuned values
+on data not used for tuning. This paper does all three. Its contributions are:
+\begin{itemize}
+\item a controlled benchmark of GA, PSO, DE, GWO and BO tuning $Q$ and $R$ of one 16-state EKF, with ten seeds
+each and pairwise rank tests;
+\item a test bench of two public drives with degraded GPS and three drives from our own low-cost rig, whose
+ground truth is traced from the road map;
+\item an out-of-sample test on new noise draws and other drives, and a check of filter consistency inside and
+outside the degraded stretches.
+\end{itemize}
+
+\section{Related Work}
+Published methods for setting $Q$ and $R$ fall into a few families. Statistical methods estimate the noise from
+sensor data, for example by Allan variance or Monte Carlo simulation~\cite{tavares2024}. Metaheuristics
+search $Q$ and $R$ and score each candidate by filter error: genetic algorithms combined with design of
+experiments~\cite{zhang2020}, hybrids of PSO and GA for INS/GNSS process noise~\cite{najjarnasab2025}, and PSO
+for an unscented filter~\cite{malabo2026}. Bayesian optimization needs fewer trials and has tuned filters for
+vehicle sideslip~\cite{bertipaglia2022}, with attention to consistency~\cite{chen2021}, and for underwater
+vehicles~\cite{nitsch2023}; Stenger and Abel compared it with metaheuristics on control problems~\cite{stenger2022}.
+Adaptive filters update $Q$ and $R$ online from the innovations~\cite{zhou2026}. Our study belongs to the
+offline, black-box family and asks which optimizer does the job best under equal conditions.
+
+\section{Filter and Tuning Problem}
+\subsection{The filter}
+The EKF has 16 states: position, velocity, attitude as a unit quaternion and the accelerometer and gyroscope
+biases, in a local east--north--up frame. Every IMU sample drives a prediction~\cite{sola2017}; every GPS fix
+drives an update with position and, where the receiver gives it, horizontal velocity. $Q$ is given as
+continuous noise densities and scaled by each time step. A plausibility rule discards a fix the vehicle could
+not have reached since the last accepted one (25\,m plus a top speed times the elapsed time: 6\,m/s for the
+iNav-WHU vehicle, 35\,m/s for the cars), and the filter then keeps its IMU prediction. $Q$ and $R$ are diagonal
+and constant over a run.
+
+\subsection{Decision vector}
+The optimizers search $\theta$, the base-10 logarithms of seven noise values: accelerometer and gyroscope white
+noise ($q_{acc}$, $q_{gyro}$), their bias random walks ($q_{ba}$, $q_{bg}$), and GPS horizontal, vertical and
+velocity noise ($r_{xy}$, $r_z$, $r_{vel}$). The range is $\theta_0 \pm 4$ for the $Q$ terms and $\theta_0 \pm 3$
+for the $R$ terms, where $\theta_0$ is the baseline set from the first 10\,s of IMU data and the receiver's
+stated accuracy. A parameter with no effect is not searched: the iNav-WHU receiver gives no velocity, so six
+values are tuned there and seven on the cars.
+
+\subsection{Score}
+Accuracy is the horizontal position error over the whole drive,
+\begin{equation}
+\rmseh = \sqrt{\frac{1}{N}\sum_{i=1}^{N}\left[(e_i-\hat e_i)^2 + (n_i-\hat n_i)^2\right]}.
+\end{equation}
+Accuracy alone can reward a filter whose stated confidence is wrong. The NIS of an update,
+$\nu_k^{\top} S_k^{-1}\nu_k$, has a mean equal to the number of GPS channels, $d$, when the filter is
+consistent~\cite{barshalom2001}. The optimizers minimize
+\begin{equation}
+J(\theta) = \rmseh(\theta)\left(1 + \left|\log_{10}\frac{\overline{\mathrm{NIS}}(\theta)}{d}\right|\right),
+\end{equation}
+so a consistent filter scores its $\rmseh$, and one ten times over- or underconfident scores twice that. A run
+that diverges scores $10^6$.
+
+\section{Experimental Setup}
+\subsection{Data}
+Of 93 public recordings converted to one format, three had IMU, GPS and an accurate reference over the same
+time. We use the two iNav-WHU drives~\cite{inavwhu}, \textit{playground00} and \textit{street00} (ADIS16465 IMU
+at 200\,Hz, u-blox F9P at 1\,Hz). The third, the ETH Zurich flight~\cite{majdik2017}, was dropped: its 10\,Hz
+IMU drifts hundreds of metres to kilometres in any outage of the length used here, so the outage alone would
+decide its result.
+
+The iNav-WHU GPS is good to about 1\,m, so we degrade it in three stretches of 76.2\,m of travel centred at
+25, 50 and 75\,\% of the path: about 5\,m of white error in the first, about 15\,m in the second, and no fixes
+in the third (Fig.~\ref{fig:sections}). The stretches last 52--65\,s. The filter is not told when GPS degrades.
+All optimizers tune on the same draw of noise; three more draws are kept back for testing.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig3_2_gps_sections}
+\caption{Horizontal error of the GPS fixes on playground00. Grey: raw receiver. Dots: fixes used for tuning,
+with the three degraded stretches shaded.}
+\label{fig:sections}
+\end{figure}
+
+We also recorded three car drives (carA--carC, 3.7--6.7\,km, 414--552\,s, up to 24\,m/s) with our own rig: an
+ESP32 board, an MPU-9250 IMU at 100\,Hz and a u-blox M6 receiver giving position, speed and course every 2\,s,
+so $d = 5$. The rig has no reference system, so the truth is traced from the map: the fixes are matched to
+OpenStreetMap roads~\cite{osm} with a hidden Markov model~\cite{newson2009}, and the truth follows the centre
+line of the roads driven (Fig.~\ref{fig:truth}). Across the road it comes from the map alone; along the road it
+follows the GPS, smoothed by the receiver's speed. The raw fixes are 5.3--6.8\,m (RMS) from this truth, almost
+all across the road. Part of this is GPS error and part is the truth's: a car in its lane is metres from the
+centre line. The car drives were not degraded.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig3_3_rig_truth}
+\caption{Map-traced truth for carB. Top left: road centre line (red) and GPS fixes (blue). Top right: the
+point of largest disagreement. Bottom: GPS minus truth along and across the road.}
+\label{fig:truth}
+\end{figure}
+
+\subsection{Optimizers}
+All five see only the score of each candidate. Each uses a population or batch of 100, has $\theta_0$ in its
+first population, and draws from its own random stream (Table~\ref{tab:opt}). GA~\cite{holland1975} uses
+tournaments of three, blend crossover and Gaussian mutation, and keeps two elites. PSO~\cite{kennedy1995,shi1998}
+uses an inertia weight that falls from 0.9 to 0.4. DE~\cite{storn1997} uses the DE/rand/1/bin scheme. GWO~\cite{mirjalili2014}
+moves each wolf toward the three best points found so far. BO~\cite{jones1998} fits a Gaussian
+process~\cite{rasmussen2006} to the log score, picks each batch of 100 by expected improvement, and spreads
+the batch with the Kriging believer~\cite{ginsbourger2010}.
+
+\begin{table}[t]
+\caption{Optimizer Settings (1,000 Evaluations per Seed, Seeds 1--10)}
+\label{tab:opt}
+\centering
+\footnotesize
+\begin{tabular}{@{}lp{2.3cm}p{4.9cm}@{}}
+\toprule
+ & Structure & Main settings \\
+\midrule
+GA  & 100, then 98 children $\times$ 9 & Tournament 3, BLX-0.5 (0.9), mutation 0.2, 2 elites \\
+PSO & 100 $\times$ 10 & Inertia $0.9 \rightarrow 0.4$, $c_1 = c_2 = 1.494$, speed cap 20\,\% \\
+DE  & 100 $\times$ (1 + 9) & DE/rand/1/bin, $F = 0.7$, $CR = 0.9$ \\
+GWO & 100 $\times$ 10 & Best three so far lead, $a: 2 \rightarrow 0$ \\
+BO  & 100 + 9 batches of 100 & GP, Mat\'ern-5/2, log EI, Kriging believer \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Protocol}
+Each optimizer gets 1,000 filter runs per seed and ten seeds per drive. A GPU copy of the filter scores the
+ten seeds' candidates together, 1,000 at a time, in 64-bit arithmetic; it agreed with the CPU reference to
+within $10^{-6}$ on every drive. Up to four of 24 test candidates per drive were numerically chaotic, as
+starting the CPU filter $10^{-9}$\,m away changed their score by up to 28\,\%, and were left out of that
+check. Every reported number is recomputed on the CPU reference. Optimizers are compared by the two-sided
+Mann--Whitney U test~\cite{mann1947} over the ten final scores, with Holm's correction~\cite{holm1979} for the
+ten pairs on each drive. GPS alone is represented by holding the last fix until the next one arrives. The full
+benchmark took 14.1\,h on an RTX 4060 laptop GPU.
+
+\section{Results}
+\subsection{Accuracy}
+Table~\ref{tab:results} gives the result after 1,000 evaluations. Tuning cut $\rmseh$ by about 72\,\% on
+playground00, 45\,\% on street00 and 14--24\,\% on the cars, and every tuned filter ended with a mean NIS
+within 4\,\% of $d$. DE was last on every drive and significantly worse than the best optimizer on all five.
+On iNav-WHU, BO had the lowest mean and beat GA and DE significantly, but not PSO or GWO. On the cars GA, PSO,
+GWO and BO ended within 0.03 of each other in score, and no pair among them differs significantly.
+
+\begin{table*}[t]
+\caption{Whole-Drive $\rmseh$ (m) After 1,000 Evaluations, Mean $\pm$ Standard Deviation Over Ten Seeds.
+Bold: Lowest Mean Score. $^{\ast}$: Score Significantly Worse Than the Best (Holm-Adjusted $p < 0.05$)}
+\label{tab:results}
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Drive ($d$) & GPS, last fix held & Baseline $\theta_0$ & GA & PSO & DE & GWO & BO \\
+\midrule
+playground00 (3) & 9.74 & 6.58 & 1.856 $\pm$ 0.021$^{\ast}$ & 1.830 $\pm$ 0.028 & 1.875 $\pm$ 0.044$^{\ast}$ & 1.818 $\pm$ 0.034 & \textbf{1.805 $\pm$ 0.032} \\
+street00 (3)     & 10.16 & 3.94 & 2.170 $\pm$ 0.089$^{\ast}$ & 2.066 $\pm$ 0.049 & 2.274 $\pm$ 0.184$^{\ast}$ & 2.217 $\pm$ 0.136 & \textbf{2.050 $\pm$ 0.039} \\
+carA (5)         & 17.18 & 7.95 & 6.658 $\pm$ 0.015 & 6.652 $\pm$ 0.009 & 6.675 $\pm$ 0.018$^{\ast}$ & \textbf{6.649 $\pm$ 0.009} & 6.645 $\pm$ 0.010 \\
+carB (5)         & 14.11 & 6.36 & 5.449 $\pm$ 0.020 & \textbf{5.452 $\pm$ 0.035} & 5.478 $\pm$ 0.036$^{\ast}$ & 5.453 $\pm$ 0.027 & 5.454 $\pm$ 0.032 \\
+carC (5)         & 14.04 & 8.93 & 6.819 $\pm$ 0.042 & \textbf{6.804 $\pm$ 0.047} & 6.873 $\pm$ 0.033$^{\ast}$ & 6.834 $\pm$ 0.031 & 6.810 $\pm$ 0.050 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Speed of search}
+After the first 100 evaluations no optimizer was significantly ahead. Once BO's model began to choose points
+it pulled ahead: its mean best score was the lowest at 200 evaluations on all five drives and at 500 on four
+(Fig.~\ref{fig:conv}, Table~\ref{tab:conv}). On street00 it had, after 500 evaluations, a lower mean than GA,
+DE and GWO reached after 1,000. On the cars the gap closed by about 500 evaluations. No optimizer had clearly
+finished: on average a run reached 99\,\% of its final improvement only after 520--920 evaluations.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{fig4_2_convergence}
+\caption{Best score found so far, mean of ten seeds, log scale. Dashed: baseline $\theta_0$.}
+\label{fig:conv}
+\end{figure*}
+
+\begin{table}[t]
+\caption{Mean Best Score After $k$ Evaluations (Lowest in Bold)}
+\label{tab:conv}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Drive & $k$ & GA & PSO & DE & GWO & BO \\
+\midrule
+playground00 & 200 & 2.228 & 2.126 & 2.541 & 2.103 & \textbf{2.034} \\
+             & 500 & 1.939 & 1.896 & 2.119 & 1.935 & \textbf{1.855} \\
+street00     & 200 & 2.873 & 2.574 & 3.253 & 2.781 & \textbf{2.448} \\
+             & 500 & 2.342 & 2.267 & 2.658 & 2.371 & \textbf{2.166} \\
+carA         & 200 & 7.074 & 7.119 & 6.897 & 6.772 & \textbf{6.728} \\
+             & 500 & 6.707 & 6.718 & 6.775 & \textbf{6.674} & 6.676 \\
+carB         & 200 & 5.772 & 5.728 & 5.701 & 5.651 & \textbf{5.594} \\
+             & 500 & 5.511 & 5.528 & 5.552 & 5.500 & \textbf{5.498} \\
+carC         & 200 & 7.058 & 7.036 & 7.073 & 7.023 & \textbf{6.964} \\
+             & 500 & 6.890 & 6.874 & 6.962 & 6.875 & \textbf{6.865} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Degraded stretches}
+On iNav-WHU most of the gain came from the outage. The baseline filter was 71.4\,m off on playground00 and
+34.7\,m off on street00 when GPS returned; the best seed of each optimizer was 1.2--4.3\,m and 4.4--7.9\,m off
+(Fig.~\ref{fig:outage}). In the 15\,m stretch, where the fixes were about 17\,m off, the tuned filters held
+5.8--7.3\,m against 9.1--10.0\,m for the baseline (Fig.~\ref{fig:stretch}). Outside the stretches they were
+0.07--0.17\,m worse than the baseline (1.19--1.29\,m against 1.12\,m), because they trust GPS less, but still
+better than holding the last fix (1.30--1.39\,m).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig4_3_outage_end}
+\caption{Horizontal error when GPS returns after the outage: baseline and the best seed of each optimizer.}
+\label{fig:outage}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{fig4_5_sections}
+\caption{Horizontal error around the three degraded stretches (shaded) of playground00 (top) and street00
+(bottom): baseline (dashed) and the best seed of each optimizer; grey dots are GPS fixes.}
+\label{fig:stretch}
+\end{figure*}
+
+\subsection{The car drives}
+The tuned car filters ended at 6.65, 5.45 and 6.81\,m: far better than holding the last fix (14.0--17.2\,m)
+but almost equal to the fixes' own error against the truth when joined by straight lines (6.54, 5.31 and
+6.83\,m). The filter fills the 2\,s gaps between fixes; it does not place the car better than the GPS. The
+truth sets this floor, since most of the GPS error lies across the road, where neither sensor can tell the
+filter which lane the car is in. The optimizers found this on their own: in 19 of the 150 near-best car runs
+$r_{xy}$ sits on the lower edge of its range, which tells the filter to follow the GPS as closely as it can.
+
+\subsection{Consistency}
+A mean NIS near $d$ is what the score asks for, so it proves little. Split by stretch, the tuned iNav-WHU
+filters have a mean NIS of 32--35 inside the noisy stretches and 0.05--0.11 outside them, against an expected
+3: about ten times overconfident in poor GPS and 30--60 times underconfident in good GPS. All five optimizers
+show the same split. A constant $R$ cannot describe both a 1\,m and a 15\,m receiver.
+
+\subsection{Held-out data}
+Every seed's best $\theta$ was scored, without further tuning, on three new noise draws (iNav-WHU) or on the
+two other cars (Fig.~\ref{fig:held}). On new noise the tuned values beat $\theta_0$ in 273 of 300
+($\theta$, draw) pairs, but their error rose by 30--60\,\% on average; three DE seeds scored 20--22\,m on one
+street00 draw, twice the untuned filter. The noise draw matters as much as the tuning: the untuned filter
+scored 5.0--24.8\,m and 2.8--38.2\,m on the three draws of the two drives. Rankings changed: DE, last on the
+tuning data, ranked first on playground00's new noise. Values tuned on street00 scored 1.8--5.0\,m on
+playground00, better than its own $\theta_0$ (6.58\,m), but values tuned on playground00 were on average no
+better on street00 than its own $\theta_0$. Values tuned on one car stayed 0.03--0.7\,m behind the other cars'
+own tuned values, but their NIS did not carry over: on carC, values from carA and carB gave a median NIS of
+17--26 against 5. Among runs within 5\,\% of the best score, $\log_{10} q_{acc}$ spans up to eight decades: the
+tuned numbers are working values for one drive, not the sensors' true noise.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{fig4_6_held_out}
+\caption{$\rmseh$ of every seed's best $\theta$ on its tuning data (filled) and on held-out data (hollow): the
+mean of three new noise draws for iNav-WHU, the mean of the two other cars for the cars. Dashed: $\theta_0$ on
+the same held-out data.}
+\label{fig:held}
+\end{figure*}
+
+\subsection{Cost}
+An evaluation costs the same whichever optimizer proposed it; only BO's model adds time, 9--14\,min per ten
+seeds. Ten seeds took 50--54\,min for GA, PSO, DE and GWO on the iNav-WHU drives and 8--11\,min on the cars;
+BO took 60--63\,min and 21--24\,min. The model therefore adds about a fifth on long drives and more than
+doubles the time on short ones.
+
+\section{Discussion}
+Three limits bound these results. First, $Q$ and $R$ are constant, which is what forces the split in NIS; an
+adaptive $R$ would change the filter under study and is left for future work. Second, all tuning is done on
+one drive and one noise draw at a time, which explains why the values move poorly between drives; tuning on
+several at once should give values that travel better. Third, the cars' map-traced truth cannot judge errors
+smaller than a lane, so their results show that tuning fills the gaps between fixes, not that it beats the
+GPS. A reference receiver on the rig would remove this limit.
+
+\section{Conclusion}
+Joint offline tuning of $Q$ and $R$ improved a 16-state GPS--IMU EKF on every drive tested, mainly by letting
+it bridge a one-minute GPS outage on the IMU alone. Bayesian optimization found good values in the fewest
+filter runs; differential evolution with standard settings was consistently the weakest; GA, PSO, GWO and BO
+ended close together at 1,000 runs. The tuned values are specific to the data they were tuned on, and the mean
+NIS hides a filter that is overconfident in poor GPS and underconfident in good GPS. Optimizer choice matters
+less than the data and the score: a benchmark of tuning methods should report seeds, held-out data and
+consistency split by condition, not one number on one drive.
+
+% TODO before submission: complete the venue details of the entries marked "TODO" (they are also highlighted
+% in the BTP report), and check every entry against the original paper.
+\begin{thebibliography}{99}
+\bibitem{kalman1960} R.~E. Kalman, ``A new approach to linear filtering and prediction problems,''
+\textit{J. Basic Eng.}, vol.~82, no.~1, pp.~35--45, 1960.
+\bibitem{tavares2024} Tavares Jr. and Oliveira, ``A novel approach for extended Kalman filter tuning in
+INS/GNSS integration using Monte Carlo simulation,'' 2024. % TODO: venue
+\bibitem{zhang2020} Zhang and Atia, ``An efficient tuning framework for Kalman filter parameter optimization
+using design of experiments and genetic algorithms,'' 2020. % TODO: venue
+\bibitem{najjarnasab2025} Najjarnasab and Salarieh, ``A performance-based hybrid PSO-GA framework for optimal
+process noise covariance tuning in INS/GNSS integration,'' 2025. % TODO: venue
+\bibitem{malabo2026} Malabo and Gerardo, ``Adaptive tuning of the unscented Kalman filter using particle swarm
+optimization for inertial-GPS sensor fusion systems,'' 2026. % TODO: venue
+\bibitem{bertipaglia2022} Bertipaglia \textit{et al.}, ``A two-stage Bayesian optimisation for automatic
+tuning of an unscented Kalman filter for vehicle sideslip angle estimation,'' 2022. % TODO: venue
+\bibitem{chen2021} Chen \textit{et al.}, ``Kalman filter auto-tuning with consistent and robust Bayesian
+optimization,'' 2021. % TODO: venue
+\bibitem{nitsch2023} Nitsch, Stenger and Abel, ``Automated tuning of nonlinear Kalman filters for optimal
+trajectory tracking performance of AUVs,'' 2023. % TODO: venue
+\bibitem{stenger2022} Stenger and Abel, ``Benchmark of Bayesian optimization and metaheuristics for control
+engineering tuning problems with crash constraint,'' 2022. % TODO: venue
+\bibitem{zhou2026} Zhou \textit{et al.}, ``A dual-adaptive Sage-Husa Kalman filter with model matching check
+for GNSS/INS-integrated navigation,'' 2026. % TODO: venue
+\bibitem{sola2017} J.~Sol\`a, ``Quaternion kinematics for the error-state Kalman filter,''
+arXiv:1711.02508, 2017.
+\bibitem{barshalom2001} Y.~Bar-Shalom, X.~R. Li and T.~Kirubarajan, \textit{Estimation with Applications to
+Tracking and Navigation}. New York: Wiley, 2001.
+\bibitem{inavwhu} Wuhan University, ``iNav-WHU dataset, sequences playground00 and street00.'' % TODO: citation
+\bibitem{majdik2017} A.~L. Majdik, C.~Till and D.~Scaramuzza, ``The Zurich urban micro aerial vehicle
+dataset,'' \textit{Int. J. Robot. Res.}, vol.~36, no.~3, pp.~269--273, 2017.
+\bibitem{osm} OpenStreetMap contributors, ``OpenStreetMap,'' 2026. [Online]. Available:
+\url{https://www.openstreetmap.org}
+\bibitem{newson2009} P.~Newson and J.~Krumm, ``Hidden Markov map matching through noise and sparseness,'' in
+\textit{Proc. 17th ACM SIGSPATIAL Int. Conf. Adv. Geogr. Inf. Syst.}, Seattle, WA, 2009, pp.~336--343.
+\bibitem{holland1975} J.~H. Holland, \textit{Adaptation in Natural and Artificial Systems}. Ann Arbor, MI:
+Univ. Michigan Press, 1975.
+\bibitem{kennedy1995} J.~Kennedy and R.~Eberhart, ``Particle swarm optimization,'' in \textit{Proc. IEEE Int.
+Conf. Neural Netw.}, Perth, 1995, vol.~4, pp.~1942--1948.
+\bibitem{shi1998} Y.~Shi and R.~Eberhart, ``A modified particle swarm optimizer,'' in \textit{Proc. IEEE Int.
+Conf. Evol. Comput.}, Anchorage, AK, 1998, pp.~69--73.
+\bibitem{storn1997} R.~Storn and K.~Price, ``Differential evolution---a simple and efficient heuristic for
+global optimization over continuous spaces,'' \textit{J. Global Optim.}, vol.~11, no.~4, pp.~341--359, 1997.
+\bibitem{mirjalili2014} S.~Mirjalili, S.~M. Mirjalili and A.~Lewis, ``Grey wolf optimizer,'' \textit{Adv. Eng.
+Softw.}, vol.~69, pp.~46--61, 2014.
+\bibitem{jones1998} D.~R. Jones, M.~Schonlau and W.~J. Welch, ``Efficient global optimization of expensive
+black-box functions,'' \textit{J. Global Optim.}, vol.~13, no.~4, pp.~455--492, 1998.
+\bibitem{rasmussen2006} C.~E. Rasmussen and C.~K.~I. Williams, \textit{Gaussian Processes for Machine
+Learning}. Cambridge, MA: MIT Press, 2006.
+\bibitem{ginsbourger2010} D.~Ginsbourger, R.~Le Riche and L.~Carraro, ``Kriging is well-suited to parallelize
+optimization,'' in \textit{Computational Intelligence in Expensive Optimization Problems}. Berlin: Springer,
+2010, pp.~131--162.
+\bibitem{mann1947} H.~B. Mann and D.~R. Whitney, ``On a test of whether one of two random variables is
+stochastically larger than the other,'' \textit{Ann. Math. Statist.}, vol.~18, no.~1, pp.~50--60, 1947.
+\bibitem{holm1979} S.~Holm, ``A simple sequentially rejective multiple test procedure,'' \textit{Scand. J.
+Statist.}, vol.~6, no.~2, pp.~65--70, 1979.
+\end{thebibliography}
+
+\end{document}
